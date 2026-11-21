@@ -198,6 +198,28 @@ works on any series from a reading site, followed twice or not. A series made
 of files you put in the series server's own folder is not deleted this way:
 take the files out of that folder.
 
+### Moving a series to another site
+
+When a site stops working for a series, search for the title, follow it at
+another site, and press **Stop following** on the old copy. Family Hub then
+tidies up by itself:
+
+- the new copy downloads every chapter that site has;
+- once the new copy has nothing left waiting in the download queue, the old
+  copy's chapters are moved to `needs-attention/_old-sources`, in a folder
+  named after the series and its old site, and chapters read in the old copy
+  are marked read in the new one;
+- Komga is told to look again and to empty its bin, so the old copy leaves
+  the reading apps too. This takes up to twenty minutes.
+
+Only the title's own chapters are waited for. Other series still downloading,
+and chapters the series server gave up on, do not hold it up. The same tidy-up
+in Komga follows **Delete series**.
+
+Nothing is thrown away in a move: the old chapters sit in needs-attention
+until you delete that folder yourself. Chapters only the old site had are
+there too; they are not joined into the new copy.
+
 ## One comic file for the whole series
 
 As soon as chapters are kept, Family Hub joins them into **one comic file (CBZ)** for the series, by

@@ -404,3 +404,61 @@ def test_a_day_with_nothing_failed_does_not_put_off_the_next_retry(app, series_s
         assert hub_series.retry_failed_when_due(now=start) == 0  # nothing has failed
         fail_in_queue(series_server, 74)  # one fails an hour later: it does not wait a day for the clock
         assert hub_series.retry_failed_when_due(now=start + 3600) == 1
+
+
+# ------------------------------------------------- old copies leave, and Komga is told
+
+def tidy(app):
+    """What Komga has been left to do about files taken away: None, "scan", "empty" or "" (done)."""
+    with app.app_context():
+        found = app.hub.con().execute("SELECT value FROM kv WHERE key='komga:tidy'").fetchone()
+        return found["value"] if found else None
+
+
+def test_an_old_copy_is_set_aside_while_other_series_download_but_not_while_its_own_copy_does(app, series_server, monkeypatch):
+    # The real case: about a thousand chapters of other series queued or failed for days, so "wait until the
+    # queue is empty" meant the old copies never left and Komga went on showing each series twice.
+    fake_files(monkeypatch)
+    series_server.titles[9] = "Tower Climber [Official]"
+    series_server.chapters[9] = [row(91, "Ch. 1", 1.0, 1)]
+    series_server.following.add(8)
+    series_server.chapters[8] = [row(81, "Ch. 1", 1.0, 1, done=False)]
+    with app.app_context():
+        # the followed copy still has a chapter in line: it has not caught up, so the old copy stays for now
+        series_server.queued = [81, 73]
+        assert app.hub.series.retire_old_sources(app.hub.config.attention_dir) == []
+        assert series_server.chapters[9][0]["isDownloaded"] is True and tidy(app) is None
+        # only another series is in line, and a chapter of this one the series server gave up on: neither holds it up
+        series_server.queued = [81, 74]
+        series_server.downloads = {74: {"state": "ERROR", "progress": 0.0, "tries": 3}}
+        done = app.hub.series.retire_old_sources(app.hub.config.attention_dir)
+        assert done == [{"title": "Tower Climber [Official]", "source": "Reading Site (EN)", "chapters": 1}]
+        assert series_server.chapters[9][0]["isDownloaded"] is False
+        assert tidy(app) == "scan"  # Komga is to look again and drop what has gone
+
+
+def test_deleting_a_series_has_komga_look_again(app, client, series_server):
+    assert client.delete("/api/series/7").status_code == 200
+    assert tidy(app) == "scan"
+
+
+def test_komga_looks_again_and_then_empties_its_bin_after_files_were_taken_away(app, series_server, monkeypatch):
+    # Komga keeps a series whose files have gone in its bin, still listed, until the bin is emptied.
+    from bookhub import komga
+    asked = []
+    monkeypatch.setattr(komga, "chapter_library", lambda hub: {"id": "lib", "root": "/data/mangas"})
+    monkeypatch.setattr(komga, "sync_status", lambda hub, library: 0)
+    monkeypatch.setattr(komga, "sync_chapter_covers", lambda hub, library: 0)
+    monkeypatch.setattr(komga, "_call", lambda hub, method, path, auth=None, **kwargs: asked.append((method, path)))
+    with app.app_context():
+        hub = app.hub
+        db.kv_set(hub.con(), "komga:downloaded", "2")  # nothing new has been downloaded
+        komga._chapter_series(hub)
+        assert asked == []
+        komga.tidy_soon(hub)
+        komga._chapter_series(hub)
+        assert asked == [("POST", "/api/v1/libraries/lib/scan")] and tidy(app) == "empty"
+        komga._chapter_series(hub)  # ten minutes on: the scan is long done
+        assert asked[1:] == [("POST", "/api/v1/libraries/lib/empty-trash")] and tidy(app) == ""
+        komga._chapter_series(hub)
+        assert len(asked) == 2

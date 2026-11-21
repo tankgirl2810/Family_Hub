@@ -524,6 +524,8 @@ class Series:
         if aside and aside.is_dir():
             shutil.rmtree(aside, ignore_errors=True)
         self._shelf_kept = (0, None)
+        from . import komga
+        komga.tidy_soon(self.hub)  # or Komga goes on listing the series that has gone
         return {"title": title, "source": source, "queued": queued, "chapters": len(kept), "set_aside": was_aside, "read_carried": carried}
 
     def download(self, series_id, refresh=False):
@@ -609,10 +611,18 @@ class Series:
     def retire_old_sources(self, folder):
         """Drop the copies from sites no longer followed, keeping the followed one. Read marks come across by
         chapter number first; then each chapter file is copied into folder/_old-sources and only deleted from
-        the series server once its copy is safely there. Returns [{"title", "source", "chapters"}] set aside."""
+        the series server once its copy is safely there. Returns [{"title", "source", "chapters"}] set aside.
+        An old copy waits while the followed copy of its own title still has chapters in line, so that one has
+        caught up first. Other series' chapters do not hold it up, and nor do chapters the series server gave
+        up on: the queue as a whole can stay full for weeks."""
         retire, _ = self.old_sources()
+        if not retire:
+            return []
+        catching_up = {entry["series_id"] for entry in self.queue(most_waiting=10 ** 9)["chapters"] if entry["state"] != "failed"}
         done = []
         for followed, old in retire:
+            if followed["id"] in catching_up:
+                continue
             kept = self.detail(followed["id"])["every_chapter"]
             for copy in old:
                 chapters = self.detail(copy["id"])["every_chapter"]
@@ -625,6 +635,9 @@ class Series:
                 if saved:
                     self.gql("mutation($ids: [Int!]!){deleteDownloadedChapters(input:{ids:$ids}){chapters{id}}}", {"ids": saved})
                     done.append({"title": copy["title"], "source": source, "chapters": len(saved)})
+        if done:
+            from . import komga
+            komga.tidy_soon(self.hub)  # or Komga goes on listing the copy that has gone
         return done
 
     def _set_aside(self, title, source, chapters, folder):

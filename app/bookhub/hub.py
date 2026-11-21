@@ -996,9 +996,9 @@ def chores_due(hub, app, tick):
         except series.SeriesError as exc:
             app.logger.warning("could not put finished series aside: %s", exc)
         try:
-            # a series now followed from another site: the old site's chapters go to needs-attention. Only while
-            # nothing is downloading, so the followed copy has caught up first
-            if hub.series.configured and hub.config.attention_dir and not hub.series.shelf()["queued"]:
+            # a series now followed from another site: the old site's chapters go to needs-attention, once the
+            # followed copy has nothing left in line (retire_old_sources looks, title by title)
+            if hub.series.configured and hub.config.attention_dir:
                 for gone in hub.series.retire_old_sources(hub.config.attention_dir):
                     app.logger.info("set aside %d chapters of %s from %s, no longer followed there",
                                     gone["chapters"], gone["title"], gone["source"])

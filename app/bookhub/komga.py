@@ -30,6 +30,7 @@ FORMATS = ("CBZ", "CBR", "PDF", "EPUB")  # what Komga reads, best first (not CB7
 SUFFIXES = {"." + fmt.lower() for fmt in FORMATS}
 # Suwayomi's status (series.STATUS) as Komga's. Licensed means the site took it down: no more chapters coming.
 KOMGA_STATUS = {"Ongoing": "ONGOING", "Hiatus": "HIATUS", "Finished": "ENDED", "Cancelled": "ABANDONED", "Licensed": "ABANDONED"}
+TIDY_KEY = "komga:tidy"  # "scan": files were taken away, look again; "empty": looked, now empty the bin; "": done
 _lock = threading.Lock()
 
 
@@ -604,16 +605,28 @@ def _graphic_novels(hub):
         _step("set graphic novel covers in Komga", sync_graphic_covers, hub, library)
 
 
+def tidy_soon(hub):
+    """Chapter files were taken away (a series deleted, or an old copy set aside): have Komga look again and
+    then empty its bin. Komga keeps a series whose files have gone in the bin, still on its list, until then."""
+    db.kv_set(hub.con(), TIDY_KEY, "scan")
+
+
 def _chapter_series(hub):
     chapters = chapter_library(hub) if hub.series.configured else None
     if not chapters:
         return
-    # Komga only looks for new chapters every 6 hours by itself, so tell it when some have arrived
+    tidy = db.kv_get(hub.con(), TIDY_KEY)
+    # Komga only looks for new chapters every 6 hours by itself, so tell it when some have arrived (or gone)
     downloaded = sum(followed["downloaded"] for followed in hub.series.shelf()["series"])
-    if str(downloaded) != db.kv_get(hub.con(), "komga:downloaded"):
+    if tidy == "scan" or str(downloaded) != db.kv_get(hub.con(), "komga:downloaded"):
         scan(hub, chapters)
         db.kv_set(hub.con(), "komga:downloaded", str(downloaded))
         hub.con().commit()
+    if tidy == "scan":  # the scan takes seconds; the bin is emptied on the next run, ten minutes on
+        db.kv_set(hub.con(), TIDY_KEY, "empty")
+    elif tidy == "empty":
+        _call(hub, "POST", "/api/v1/libraries/%s/empty-trash" % chapters["id"])
+        db.kv_set(hub.con(), TIDY_KEY, "")
     sync_status(hub, chapters)
     _step("set chapter series covers in Komga", sync_chapter_covers, hub, chapters)
 
