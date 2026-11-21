@@ -1009,9 +1009,17 @@ def chores_due(hub, app, tick):
     def series_extensions():  # sources stop working when their site changes, until their extension is updated
         if not hub.series.configured:
             return
-        updated = hub.series.update_extensions()
+        updated = []
+        try:
+            updated = hub.series.update_extensions()
+        except series.SeriesError as exc:  # the store being away must not stop the failed chapters getting their turn
+            app.logger.warning("could not update the series extensions: %s", exc)
         if updated:
             app.logger.info("updated series extensions: %s", ", ".join(updated))
+        # chapters the series server gave up on: back in its queue about once a day, and straight after an update
+        again = hub.series.retry_failed_when_due(updated)
+        if again:
+            app.logger.info("put %d failed chapters back in the download queue", again)
 
     def series_due():  # a series that comes out on Mondays is looked at on Mondays, not only twice a day
         if not hub.series.configured:

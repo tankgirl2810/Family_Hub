@@ -118,12 +118,32 @@ names the series and the chapter, and its name opens the series.
 - **Failed**: the series server tried the chapter a few times and gave up,
   usually because the reading site was away or no longer has it. Failed
   chapters are folded under **Failed**, with how far each one got. They are
-  no longer in line, so they do not hold the others up.
+  no longer in line, so they do not hold the others up. Family Hub puts
+  them back in line by itself: see "Failed chapters are tried again" below.
 - **Waiting their turn**: folded under that name, in the order they will be
   fetched. A long queue lists the next hundred and counts the rest.
 
 The list refreshes every few seconds. Everyone who can read series sees it;
 it shows even while qBittorrent is away.
+
+### Failed chapters are tried again
+
+Chapters usually fail because the reading site changed something, and the
+cure is a newer add-on for that site. Family Hub looks after both, with
+nothing for you to press:
+
+- Every six hours it asks the series server's add-on store for newer
+  versions of the add-ons already installed, and installs them.
+- Straight after an add-on is updated, every failed chapter goes back in the
+  download queue.
+- Otherwise failed chapters go back in the queue about once a day, in case
+  the site was only away for a while.
+
+A chapter the site no longer has will fail again each time; it stays under
+**Failed** and does no harm there. If a whole site keeps failing for days
+and its add-on has no newer version, the site itself has changed or gone:
+follow the series from another site (see "The same series followed twice"
+below).
 
 ### Chapters the site lists twice
 

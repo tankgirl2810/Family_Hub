@@ -55,6 +55,10 @@ class SeriesError(Exception):
 OLD_SOURCES = "_old-sources"  # in needs-attention: chapters of copies from sites no longer followed
 QUEUE_STATES = {"DOWNLOADING": "downloading", "QUEUED": "waiting", "ERROR": "failed"}  # the series server's words as the hub's
 WAITING_SHOWN = 100  # chapters waiting their turn that Downloads lists one by one; the rest are counted
+# failed chapters go back in the queue by themselves this often (and straight after an add-on update). The job that
+# asks runs every six hours, so 20 hours comes out as about once a day; a site that is down is not hammered
+RETRY_FAILED_EVERY = 20 * 3600
+RETRIED_KEY = "series:retried-failed"
 # Labels sites put on a title that don't make it a different series. Others in brackets, like "(Bboong)", can.
 SITE_LABELS = re.compile(r"\[[^\]]*\]|\(\s*(?:official|uncensored|uncut|webtoon|manhwa|manhua|manga|colou?red|"
                          r"digital|eng?|english|full colou?r)\s*\)", re.I)
@@ -529,6 +533,29 @@ class Series:
             self.gql("mutation($ids: [Int!]!){enqueueChapterDownloads(input:{ids:$ids}){downloadStatus{state}}}", {"ids": ids})
             self.gql("mutation{startDownloader(input:{}){downloadStatus{state}}}")
         return len(ids)
+
+    def retry_failed(self):
+        """Put every chapter the series server gave up on back in its download queue. It never retries one by
+        itself (short of a restart); taking a chapter off the queue and adding it again is what its own Retry
+        button does, and its tries start afresh. Returns how many went back."""
+        failed = [entry["id"] for entry in self.queue(most_waiting=0)["chapters"] if entry["state"] == "failed"]
+        if failed:
+            self.gql("mutation($ids: [Int!]!){dequeueChapterDownloads(input:{ids:$ids}){downloadStatus{state}}}", {"ids": failed})
+            self.gql("mutation($ids: [Int!]!){enqueueChapterDownloads(input:{ids:$ids}){downloadStatus{state}}}", {"ids": failed})
+            self.gql("mutation{startDownloader(input:{}){downloadStatus{state}}}")
+        return len(failed)
+
+    def retry_failed_when_due(self, updated=(), now=None):
+        """retry_failed, but only about once a day, or straight away when add-ons were just updated (a site that
+        changed is the usual reason chapters fail, and its updated add-on the usual cure). The day is counted
+        from the last time something was put back, so a quiet day does not put the next retry off."""
+        now = time.time() if now is None else now
+        if not updated and now - float(db.kv_get(self.hub.con(), RETRIED_KEY) or 0) < RETRY_FAILED_EVERY:
+            return 0
+        again = self.retry_failed()
+        if again:
+            db.kv_set(self.hub.con(), RETRIED_KEY, str(now))
+        return again
 
     def drop_doubles(self, info):
         """Delete the downloaded copies of twice-listed chapters once the copy kept is downloaded. Returns how many.

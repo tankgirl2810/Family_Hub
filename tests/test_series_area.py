@@ -357,3 +357,50 @@ def test_a_series_from_the_series_servers_own_folder_is_not_deleted(client, seri
     assert refused.status_code == 502 and "Stop following" in refused.get_json()["error"]
     assert 7 in series_server.following and [c["isDownloaded"] for c in series_server.chapters[7]] == [True, True, False, False]
     assert not any("delete" in q.lower() for q in series_server.asked)
+
+
+def fail_in_queue(series_server, *ids):
+    series_server.queued = list(ids)
+    series_server.downloads = {cid: {"state": "ERROR", "progress": 0.1, "tries": 3} for cid in ids}
+
+
+def test_failed_chapters_go_back_in_the_download_queue(app, series_server):
+    # The series server gives up on a chapter after a few tries and never looks at it again. Taking it off the
+    # queue and adding it again is what its own Retry button does.
+    fail_in_queue(series_server, 74, 72)
+    series_server.queued = [74, 73, 72]
+    series_server.downloads[73] = {"state": "DOWNLOADING", "progress": 0.5, "tries": 1}
+    with app.app_context():
+        assert app.hub.series.retry_failed() == 2
+        assert app.hub.series.queue()["counts"] == {"downloading": 1, "waiting": 2, "failed": 0}
+        assert series_server.queued == [73, 74, 72]
+        assert any("startDownloader" in q for q in series_server.asked)
+        # nothing failed: the queue is left alone
+        series_server.asked.clear()
+        assert app.hub.series.retry_failed() == 0
+        assert not any("queueChapterDownloads" in q for q in series_server.asked)
+
+
+def test_failed_chapters_are_tried_again_about_once_a_day_and_straight_after_an_add_on_update(app, series_server):
+    start = 1_000_000
+    with app.app_context():
+        hub_series = app.hub.series
+        fail_in_queue(series_server, 74)
+        assert hub_series.retry_failed_when_due(now=start) == 1  # never tried before
+        fail_in_queue(series_server, 74)  # it failed again
+        assert hub_series.retry_failed_when_due(now=start + 6 * 3600) == 0  # the same day: the site is left in peace
+        assert series_server.downloads[74]["state"] == "ERROR"
+        # a reading site's add-on was just updated, which is the usual cure: tried again there and then
+        assert hub_series.retry_failed_when_due(updated=["Reading Site"], now=start + 7 * 3600) == 1
+        fail_in_queue(series_server, 74)
+        assert hub_series.retry_failed_when_due(now=start + 7 * 3600 + series.RETRY_FAILED_EVERY - 60) == 0
+        assert hub_series.retry_failed_when_due(now=start + 7 * 3600 + series.RETRY_FAILED_EVERY) == 1
+
+
+def test_a_day_with_nothing_failed_does_not_put_off_the_next_retry(app, series_server):
+    start = 1_000_000
+    with app.app_context():
+        hub_series = app.hub.series
+        assert hub_series.retry_failed_when_due(now=start) == 0  # nothing has failed
+        fail_in_queue(series_server, 74)  # one fails an hour later: it does not wait a day for the clock
+        assert hub_series.retry_failed_when_due(now=start + 3600) == 1

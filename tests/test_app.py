@@ -1468,6 +1468,8 @@ class FakeSeriesServer:
             return {"enqueueChapterDownloads": {"downloadStatus": {"state": "STARTED"}}}
         if "dequeueChapterDownloads" in query:
             self.queued = [i for i in self.queued if i not in v["ids"]]
+            for cid in v["ids"]:  # off the queue, its tries are forgotten: added again, it starts afresh
+                self.downloads.pop(cid, None)
             return {"dequeueChapterDownloads": {"downloadStatus": {"state": "STARTED"}}}
         if "deleteDownloadedChapters" in query:
             for chapters in self.chapters.values():

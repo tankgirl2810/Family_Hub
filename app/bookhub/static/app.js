@@ -1212,7 +1212,7 @@ function chapterQueue(data, open, alone) {
     ...rows('downloading'),
     !counts.downloading && data.running && counts.waiting ? el('p', { class: 'small dim', style: 'margin:0', text: 'None downloading this minute; the next one starts shortly.' }) : null,
     counts.failed ? fold('failed', 'bad', 'Failed (' + counts.failed + ')', el('p', { class: 'small dim', style: 'margin:0',
-        text: 'The series server tried each of these chapters a few times and gave up. The reading site may have been away, or may not have the chapter any more. They are not in line any longer.' })) : null,
+        text: 'The series server tried each of these chapters a few times and gave up. The reading site may have been away, or may not have the chapter any more. Family Hub puts them back in line by itself about once a day, and straight after a reading site\'s add-on is updated, so there is nothing to do here.' })) : null,
     counts.waiting ? fold('waiting', '', 'Waiting their turn (' + counts.waiting + ')', data.more_waiting ? el('p', { class: 'small dim', style: 'margin:0',
         text: 'The next ' + (counts.waiting - data.more_waiting) + ' in line; ' + data.more_waiting + ' more are behind them.' }) : null) : null,
   ];
