@@ -114,12 +114,20 @@ backups.
    already has, byte for byte, is not added again: it is noted in the import
    log (from the inbox it goes to the "needs attention" folder instead).
 
-If series by chapter is switched on (guide 13), the same search also asks the
-series server's reading sites, such as Webtoon. What they find appears under
-**Series on reading sites**, above the torrent results. **Follow** keeps
-every chapter on the server. Above the search box, **Books and novels** leaves the
-reading sites out, and **Also manga and webcomic sites** asks them too. The
-choice is remembered on that device for your profile.
+If series by chapter is switched on (guide 13), the search can ask the series
+server's reading sites, such as Webtoon, instead. Above the search box, choose
+where a search goes:
+
+- **Books and novels** asks the torrent sites, as described above.
+- **Manga and webcomic sites** asks the reading sites. What they find appears
+  under **Series on reading sites**, and **Follow** keeps every chapter on the
+  server.
+
+A search asks one or the other, never both, so a manga search does not wait
+on the torrent sites and a book search does not wait on the reading sites.
+The choice is remembered on that device for your profile. The **Find it**
+buttons on the page search for a book, and **Find on reading sites** searches
+the reading sites, whichever is chosen.
 
 Who can do this: admins and members. Restricted profiles cannot.
 

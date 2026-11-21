@@ -5504,38 +5504,55 @@ async function pageDiscover(prefill) {
   // Manga and webcomics followed chapter by chapter (Webtoon and the like) are found here too.
   const sites = el('section', { class: 'stack', hidden: true, 'aria-label': 'Series on reading sites' });
   const withSites = appState.series && canRequest();
-  // Whether the reading sites are searched too; remembered on this device, per profile.
-  const scopeKey = 'bookhub-discover-sites-' + (appState.me && appState.me.id ? appState.me.id : 'guest');
-  let useSites = true;
-  try { useSites = localStorage.getItem(scopeKey) !== 'off'; } catch (err) { /* private browsing */ }
+  // A search asks one place, never both: the torrent sites (books and novels) or the reading sites (manga and
+  // webcomics). Which one is remembered on this device, per profile. With no book search set up, the reading
+  // sites are all there is to ask, so there is nothing to choose.
+  const scopeKey = 'bookhub-discover-where-' + (appState.me && appState.me.id ? appState.me.id : 'guest');
+  const onlySites = withSites && !appState.discover_configured;
+  let useSites = onlySites;
+  if (withSites && !onlySites) try { useSites = localStorage.getItem(scopeKey) === 'sites'; } catch (err) { /* private browsing */ }
   const scope = el('div', { class: 'tabs sm', role: 'radiogroup', 'aria-label': 'Where to search' });
-  const drawScope = () => fill(scope, ...[[false, 'Books and novels'], [true, 'Also manga and webcomic sites']].map(([on, label]) =>
-    el('button', { type: 'button', role: 'radio', 'aria-checked': String(useSites === on), text: label, onclick: () => {
-      useSites = on;
-      try { localStorage.setItem(scopeKey, on ? 'on' : 'off'); } catch (err) { /* private browsing */ }
-      if (!on) { sites.hidden = true; fill(sites); }
-      drawScope();
-    } })));
+  const drawScope = () => fill(scope, ...[[false, 'Books and novels'], [true, 'Manga and webcomic sites']].map(([on, label]) =>
+    el('button', { type: 'button', role: 'radio', 'aria-checked': String(useSites === on), text: label, onclick: () => setScope(on, true) })));
+  // remember: the person chose it themselves, rather than a Find button choosing the place for one search
+  function setScope(on, remember) {
+    useSites = withSites && (on || onlySites);
+    if (remember) try { localStorage.setItem(scopeKey, useSites ? 'sites' : 'torrents'); } catch (err) { /* private browsing */ }
+    drawScope();
+  }
   drawScope();
   const searchBox = el('input', { type: 'search', value: prefill ? decodeURIComponent(prefill) : '' });
-  const drawSites = (data) => fill(sites, el('h2', { text: 'Series on reading sites' }),
+  const sitesHead = () => el('h2', { text: 'Series on reading sites' });
+  const drawSites = (data) => fill(sites, sitesHead(),
     el('p', { class: 'small dim', text: 'Follow one to keep every chapter on the server; new chapters arrive by themselves.' }), ...seriesHits(data));
+  let asked = 0;  // an answer to an earlier search is dropped, so a slow site cannot draw over a newer search
   async function search() {
-    if (!searchBox.value.trim()) return;
-    keepDiscover({ q: searchBox.value.trim(), data: null, sites: null, sent: [], scroll: 0, at: Date.now() });
-    if (withSites && useSites && searchBox.value.trim().length >= 2) {
+    const query = searchBox.value.trim();
+    if (!query) return;
+    const mine = ++asked;
+    keepDiscover({ q: query, where: useSites ? 'sites' : 'torrents', data: null, sites: null, sent: [], scroll: 0, at: Date.now() });
+    if (useSites) {
+      fill(results);
       sites.hidden = false;
-      fill(sites, el('h2', { text: 'Series on reading sites' }), el('p', { class: 'dim', role: 'status', text: 'Searching the reading sites…' }));
-      api('GET', '/api/series/search?' + qs({ q: searchBox.value.trim() }))
-        .then((data) => { drawSites(data); keepDiscover({ sites: data }); })
-        .catch((err) => fill(sites, el('h2', { text: 'Series on reading sites' }), el('p', { class: 'bad', role: 'status', text: err.message })));
+      if (query.length < 2) { fill(sites, sitesHead(), el('p', { class: 'dim', role: 'status', text: 'Type two letters or more to search the reading sites.' })); return; }
+      fill(sites, sitesHead(), el('p', { class: 'dim', role: 'status', text: 'Searching the reading sites…' }));
+      try {
+        const data = await api('GET', '/api/series/search?' + qs({ q: query }));
+        if (mine !== asked) return;
+        drawSites(data);
+        keepDiscover({ sites: data });
+      } catch (err) { if (mine === asked) fill(sites, sitesHead(), el('p', { class: 'bad', role: 'status', text: err.message })); }
+      return;
     }
-    const stop = searchProgress(results, searchBox.value.trim(), { typical: 20, what: 'Asking the torrent sites' });
+    sites.hidden = true;
+    fill(sites);
+    const stop = searchProgress(results, query, { typical: 20, what: 'Asking the torrent sites' });
     try {
       const data = await api('GET', '/api/discover/search?' + qs({ q: searchBox.value })).finally(stop);
+      if (mine !== asked) return;
       keepDiscover({ data });
       drawResults(data);
-    } catch (err) { fill(results, el('p', { class: 'bad', role: 'status', text: err.message })); }
+    } catch (err) { if (mine === asked) fill(results, el('p', { class: 'bad', role: 'status', text: err.message })); }
   }
   function drawResults(data) {
     if (!data.results.length) { fill(results, el('p', { class: 'dim', role: 'status', text: 'No results. Try fewer words, or check your indexers in Prowlarr.' })); return; }
@@ -5643,7 +5660,7 @@ async function pageDiscover(prefill) {
       el('div', { class: 'small card-line', title: book.reason, text: book.reason }),
       el('div', { class: 'card-foot' },
         data.series && canRequest() ? el('button', { class: 'btn sm pri', type: 'button', 'aria-label': 'Find ' + book.title + ' on the reading sites', text: 'Find on reading sites',
-          onclick: () => { searchBox.value = book.title; if (withSites && !useSites) { useSites = true; drawScope(); } search(); window.scrollTo(0, 0); } }) : null,
+          onclick: () => { searchBox.value = book.title; setScope(true, false); search(); window.scrollTo(0, 0); } }) : null,
         el('div', { class: 'row gap6' },
           book.link ? el('a', { class: 'small', href: book.link, target: '_blank', rel: 'noopener noreferrer', text: 'On AniList' }) : null,
           el('button', { class: 'btn sm', type: 'button', 'aria-label': 'Not for me: ' + book.title, text: 'Not for me',
@@ -5680,7 +5697,7 @@ async function pageDiscover(prefill) {
       el('div', { class: 'small dim', text: book.author + (book.year ? ' · ' + book.year : '') }),
       el('div', { class: 'small', text: book.reason }),
       canRequest() ? el('button', { class: 'btn pri', type: 'button', 'aria-label': 'Find it: ' + book.title, text: 'Find it',
-          onclick: () => { searchBox.value = findQuery(book); search(); window.scrollTo(0, 0); } }) : null,
+          onclick: () => { searchBox.value = findQuery(book); setScope(false, false); search(); window.scrollTo(0, 0); } }) : null,
       el('button', { class: 'btn', type: 'button', 'aria-label': 'Not for me: ' + book.title, text: 'Not for me', onclick: () => api('POST',
           '/api/recommendations/dismiss', { key: book.key }).then(() => api('GET', '/api/recommendations')).then(drawRecs).catch(oops) }),
       book.author ? el('button', { class: 'btn sm', type: 'button', 'aria-label': 'No more books by ' + book.author,
@@ -5716,7 +5733,7 @@ async function pageDiscover(prefill) {
       el('div', {}, el('strong', { text: item.title }), el('div', { class: 'small dim', text: item.reason + (item.author && !item.release ? ' · ' + item.author : '') })),
       item.in_library ? el('a', { class: 'btn', href: '#/book/' + item.id, text: 'Open in library' })
         : (canRequest() ? el('button', { class: 'btn pri', type: 'button', text: 'Find it',
-            onclick: () => { searchBox.value = item.release ? item.title : item.title + ' ' + item.author; search(); window.scrollTo(0,
+            onclick: () => { searchBox.value = item.release ? item.title : item.title + ' ' + item.author; setScope(false, false); search(); window.scrollTo(0,
             0); } }) : null))))
       : el('p', { class: 'small dim', text: 'Nothing new right now.' }));
   }
@@ -5732,7 +5749,7 @@ async function pageDiscover(prefill) {
       appState.discover_configured ? null : el('p', { class: 'small dim', id: 'discover-off' }, 'Book search is not set up yet. ', isAdmin() ? el('a',
           { href: '#/admin',
           text: 'Add the Prowlarr address and API key under Admin, Hub, Connections.' }) : 'An admin can switch it on.'),
-      withSites ? scope : null,
+      withSites && !onlySites ? scope : null,
       // With nothing to search, the box and button say so rather than failing when pressed (reading sites still work without it).
       el('form', { class: 'row end', onsubmit: (event) => { event.preventDefault(); search(); } }, field('Title or author', searchBox, 'wide'),
         el('button', { class: 'btn pri', type: 'submit', text: 'Search', disabled: !appState.discover_configured && !withSites,
@@ -5752,12 +5769,13 @@ async function pageDiscover(prefill) {
   loadWatch().catch(oops);
   if (canRequest()) {
     loadQueue().catch(oops);
-    if (prefill) search();
+    if (prefill) { setScope(false, false); search(); }  // every link that brings a search here is after a book
     else if (discoverKept && discoverKept.q && Date.now() - (discoverKept.at || 0) < DISCOVER_KEEP_MS) {
-      // Back on Discover: the last search as it was, without asking the sites again.
+      // Back on Discover: the last search as it was, in the place it was made, without asking the sites again.
       searchBox.value = discoverKept.q;
-      if (discoverKept.data) drawResults(discoverKept.data);
-      if (discoverKept.sites && withSites && useSites) { sites.hidden = false; drawSites(discoverKept.sites); }
+      if (discoverKept.where) setScope(discoverKept.where === 'sites', false);
+      if (discoverKept.data && !useSites) drawResults(discoverKept.data);
+      if (discoverKept.sites && useSites) { sites.hidden = false; drawSites(discoverKept.sites); }
       requestAnimationFrame(() => { scrollTo(0, backTo); keepDiscover({ scroll: backTo }); });
     }
   }
