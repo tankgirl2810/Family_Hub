@@ -25,6 +25,7 @@ from . import tabletop  # game books: the Tabletop view, nested tags, what each 
 from . import review  # the review queue: the sorter's suggestions, confirmed into the library, and learned rules
 from . import kindle  # a person's Kindle library and the diary of how far through each book they are
 from . import librarymanager  # its refusals, for the duplicates queue
+from . import aihelper  # a model at home that reads first pages; its admin card
 from . import peek  # a look inside a book's first pages, next to its details
 from . import player  # watching inside the hub: Jellyfin's video passed through
 
@@ -2809,6 +2810,56 @@ def admin_book_details_apply(who, book_id):
     except bookfix.FixError as exc:
         return fail(str(exc))
     return jsonify(dict(done, message="Now %s by %s." % (done["title"], done["author"])))
+
+
+@bp.get("/admin/ai-helper")
+@admin_only
+def admin_ai_helper(who):
+    """The AI helper's switch and hours, what it has read, and every change it made by itself. See aihelper.py."""
+    return jsonify(hub().aihelper.summary())
+
+
+@bp.post("/admin/ai-helper")
+@admin_only
+def admin_ai_helper_save(who):
+    try:
+        saved = hub().aihelper.save(request.get_json(silent=True) or {})
+    except aihelper.HelperError as exc:
+        return fail(str(exc))
+    return jsonify({"ok": True, "settings": saved})
+
+
+@bp.post("/admin/ai-helper/run")
+@admin_only
+def admin_ai_helper_run(who):
+    """Run now: read a few books whatever the hour. The pause, and a busy graphics card, still stop it."""
+    done = hub().aihelper.run(limit=3, force=True)
+    problem = hub().aihelper.last_problem
+    if not done:
+        return fail(problem or "Nothing was read. Is the helper switched on and not paused, and are there books left?")
+    return jsonify({"ok": True, "message": "Read %d books." % len(done)})
+
+
+@bp.post("/admin/ai-helper/undo/<int:change_id>")
+@admin_only
+def admin_ai_helper_undo(who, change_id):
+    try:
+        hub().aihelper.undo(change_id)
+    except LookupError as exc:
+        return fail(str(exc), 404)
+    except Exception as exc:  # the library manager away, or its sign-in missing
+        return fail(str(exc))
+    return jsonify({"ok": True, "message": "Put back."})
+
+
+@bp.post("/admin/ai-helper/undo-run")
+@admin_only
+def admin_ai_helper_undo_run(who):
+    run = str((request.get_json(silent=True) or {}).get("run") or "")
+    undone, problems = hub().aihelper.undo_run(run)
+    if problems and not undone:
+        return fail(problems[0])
+    return jsonify({"ok": True, "message": "Put back %d changes from %s.%s" % (undone, run, " Some could not be: " + problems[0] if problems else "")})
 
 
 @bp.get("/admin/identify")

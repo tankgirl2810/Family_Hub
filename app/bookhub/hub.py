@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 from datetime import date
 from pathlib import Path
 
-from . import (bookfix, calibre, catalogues, covers, db, devices, duplicates, goodreads, identify, intake, kinds, librarymanager, media, mediasort,
+from . import (aihelper, bookfix, calibre, catalogues, covers, db, devices, duplicates, goodreads, identify, intake, kinds, librarymanager, media, mediasort,
                peek, player, readers, review, secondcopy, series, settings, tabletop, tagmerge, tags, tagsync)
 
 TAG_WEIGHTS = {"family": 3, "mine": 3, "community": 2, "epub": 1}
@@ -59,6 +59,7 @@ class Hub:
         self.sorter = mediasort.Sorter(self)
         self.bookfix = bookfix.BookFix(self)
         self.identify = identify.Identify(self)  # finding out what books really are; see identify.py
+        self.aihelper = aihelper.Helper(self)  # a model at home reading first pages; see aihelper.py
         self.tagsync = tagsync.TagSync(self)  # the tags shown, written back into the library; see tagsync.py
         self.review = review.Review(self)  # the review queue and learned rules, see review.py
         self.ingest_stuck = 0  # files the library manager had to be reminded about, last time we looked
@@ -621,6 +622,8 @@ class Hub:
                                "rejects": json.loads(row["rejects"] or "{}"), "confirmations": row["confirmations"],
                                "note": row["note"], "created": row["created"]}
                               for row in con.execute("SELECT * FROM learned_rules ORDER BY id")],  # see review.py
+            # what the AI helper was shown and said about each book, and what a person settled on (aihelper.py)
+            "ai_learnings": [dict(row) for row in con.execute("SELECT * FROM ai_learnings ORDER BY book_id")],
             **tagmerge.export(con),  # tag_merges and tag_merge_dismissed
             "books": books,
         }
@@ -668,6 +671,12 @@ class Hub:
             if isinstance(entry, dict) and db.clean_tag(entry.get("tag")):
                 con.execute("INSERT OR IGNORE INTO game_lines(tag, entry, created) VALUES(?,?,?)",
                             (db.clean_tag(entry["tag"]), json.dumps(entry), db.now()))
+        for row in data.get("ai_learnings") or []:  # entry numbers: the same library only, like duplicates_apart
+            if isinstance(row, dict) and isinstance(row.get("book_id"), int):
+                con.execute("INSERT OR IGNORE INTO ai_learnings(book_id, book_key, kind, shown, answer, model, guide, status, accepted, corrected, at) "
+                            "VALUES(?,?,?,?,?,?,?,?,?,?,?)", tuple(row.get(name, default) for name, default in (
+                                ("book_id", 0), ("book_key", ""), ("kind", ""), ("shown", "{}"), ("answer", "{}"), ("model", ""), ("guide", ""),
+                                ("status", "read"), ("accepted", ""), ("corrected", 0), ("at", db.now()))))
         for rule in data.get("learned_rules") or []:
             # the same folder and name pattern already here keeps what it says; the file's copy is left out
             if not isinstance(rule, dict) or not isinstance(rule.get("sets", {}), dict) or not isinstance(rule.get("rejects", {}), dict):
@@ -1060,6 +1069,8 @@ def chores_due(hub, app, tick):
     always("could not look books up in catalogues", lambda: hub.catalogues.run(limit=4))  # a few a minute, not hammered
     # books with a file name for a title: clear cases put right, doubtful ones offered in the review queue
     always("could not identify books", lambda: hub.identify.run(limit=2))
+    # a model on a PC at home reads a few books a minute, in the hours it is allowed and while the PC is free
+    always("could not read books with the AI helper", lambda: hub.aihelper.run(limit=6))
     always("could not write tags to the library", hub.tagsync.run)  # ten books a minute
     always("could not ask the readers' sites", lambda: readers.run(hub, limit=4))
     always("could not back up the book data", hub.backup_if_needed)

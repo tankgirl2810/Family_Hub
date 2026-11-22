@@ -1,0 +1,28 @@
+{
+  "about": "The tags the AI helper may put on a book, by kind. It can use no others: a tag it thinks is missing is suggested to an admin, never put on a book. Game and edition tags (Pathfinder, Pathfinder 2e) and franchise tags (Star Trek) are not here because the sorter sets those. A book of the Unsorted kind may use any tag below.",
+  "Fiction": [
+    "Fantasy", "Epic fantasy", "Urban fantasy", "Romantasy", "Science fiction", "Space opera", "Dystopian", "Horror", "Gothic",
+    "Mystery", "Crime", "Thriller", "Suspense", "Psychological fiction", "Espionage", "Romance", "Historical fiction",
+    "Literary fiction", "Classics", "Short stories", "Comedy", "Adventure", "War", "Young adult", "Children's",
+    "Media tie-in", "Translated"
+  ],
+  "Non-fiction": [
+    "Video games", "Game design", "Level design", "Programming", "Design", "UX design", "Art & illustration", "Animation",
+    "Photography", "Film & television", "Writing", "History", "Military history", "Biography", "Memoir", "Psychology",
+    "Philosophy", "Science", "Technology", "Mathematics", "Business", "Education", "Language", "Society", "Politics",
+    "True crime", "Cooking", "Health", "Sport", "Travel", "Nature", "Reference"
+  ],
+  "Graphic novel": [
+    "Manga", "Manhwa", "Comic", "Superhero", "Science fiction", "Fantasy", "Horror", "Romance", "Comedy", "Drama", "Action",
+    "Mystery", "Slice of life", "Supernatural", "Historical", "Boys' love", "Media tie-in"
+  ],
+  "Tabletop": [
+    "Adventure path", "Standalone adventure", "Organised play scenario", "Core rules", "Sourcebook", "Setting guide",
+    "Bestiary", "Player options", "Quick-start", "Fanzine",
+    "Character sheet", "Pregenerated characters", "Maps", "Pawns & minis", "Cards", "GM screen", "Handouts",
+    "Levels 1-4", "Levels 5-10", "Levels 11-16", "Levels 17-20",
+    "Dungeon crawl", "Urban", "Wilderness", "Nautical", "Planar", "Intrigue", "Mystery", "Horror", "War", "Heist",
+    "Undead", "Dragons", "Giants", "Demons & devils", "Vampires", "Werewolves",
+    "Golarion", "Forgotten Realms", "Ravenloft", "Eberron", "Greyhawk"
+  ]
+}

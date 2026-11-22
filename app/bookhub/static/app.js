@@ -4484,6 +4484,65 @@ function detailsCard() {
   return box;
 }
 
+// The AI helper (aihelper.py): a model on a PC at home reads each book's first pages. This card is its switch and
+// hours, what it has read, and every change it made by itself, each with an Undo, and one Undo for a whole night.
+function aiHelperPanel() {
+  const box = el('section', { class: 'panel cut' });
+  async function send(path, body) {
+    try { const done = await api('POST', path, body); if (done.message) toast(done.message); }
+    catch (err) { if (!(err instanceof Stale)) oops(err); }
+    draw();
+  }
+  async function draw() {
+    let data;
+    try { data = await api('GET', '/api/admin/ai-helper'); } catch (err) { if (!(err instanceof Stale)) box.hidden = true; return; }
+    const s = data.settings, c = data.counts;
+    const two = (h) => String(h).padStart(2, '0') + ':00';
+    const on = el('input', { type: 'checkbox', checked: s.on, onchange: () => send('/api/admin/ai-helper', { on: on.checked }) });
+    const hour = (value, label) => el('select', { 'aria-label': label },
+      Array.from({ length: 24 }, (_, h) => el('option', { value: String(h), text: two(h), selected: h === value })));
+    const start = hour(s.start, 'Start reading at'), end = hour(s.end, 'Stop reading at');
+    const address = el('input', { type: 'url', value: s.address, 'aria-label': 'Ollama address', style: 'flex:1 1 220px' });
+    const model = el('input', { type: 'text', value: s.model, 'aria-label': 'Model name', style: 'flex:1 1 180px' });
+    const save = el('button', { class: 'btn sm', type: 'button', text: 'Save', onclick: () => send('/api/admin/ai-helper',
+      { address: address.value, model: model.value, start: Number(start.value), end: Number(end.value) }) });
+    const states = { off: 'Switched off.', paused: 'Paused.', resting: 'Resting: ' + (data.problem || 'it will look again shortly.'), reading: 'Reading now.' };
+    const tally = [plural(data.read, 'book') + ' read', data.waiting ? data.waiting + ' still to read' : '',
+      c.suggested ? c.suggested + ' waiting for you in the review queue' : '', c.applied ? c.applied + ' changed by itself' : '',
+      c['could not tell'] ? c['could not tell'] + ' it could not tell' : '',
+      data.settled ? data.settled + ' you settled (' + data.corrected + ' corrected)' : ''].filter(Boolean).join(' · ');
+    const runs = [...new Set(data.changes.filter((change) => !change.undone).map((change) => change.run))];
+    const changes = data.changes.map((change) => el('div', { class: 'row between gap8' },
+      el('div', { class: 'stack', style: 'gap:2px;min-width:0;flex:1 1 240px' },
+        el('strong', { class: 'book' }, el('a', { href: '#/book/' + change.book_id, text: change.what === 'details' ? change.after.title : (change.title || 'A book') })),
+        el('span', { class: 'small book', text: change.what === 'details'
+          ? 'by ' + change.after.authors.join(' & ') + ' · was "' + change.before.title + '" by ' + (change.before.authors.join(' & ') || 'nobody')
+          : 'Description written: ' + change.after.description }),
+        el('span', { class: 'small dim', text: change.why + ' ' + ago(change.at) })),
+      el('div', { class: 'row gap8' },
+        el('a', { class: 'btn sm', href: '#/fix/' + change.book_id, text: 'Edit' }),
+        change.undone ? el('span', { class: 'small dim', text: 'Undone' })
+          : el('button', { class: 'btn sm', type: 'button', text: 'Undo', 'aria-label': 'Undo the change to ' + (change.title || 'this book'),
+            onclick: (ev) => { ev.target.disabled = true; send('/api/admin/ai-helper/undo/' + change.id); } }))));
+    fill(box, head('AI helper'),
+      el('label', { class: 'check' }, on, ' Let a model on a PC at home read the first pages of each book'),
+      el('p', { class: 'small dim', text: 'Nothing leaves the house. It suggests titles, authors, tags and descriptions in the review queue. For novels and non-fiction it also '
+        + 'writes a missing description itself, and changes a title or author itself when a catalogue agrees. Game books and graphic novels are suggestions only.' }),
+      el('div', { class: 'row gap8', style: 'flex-wrap:wrap;align-items:center' }, el('span', { class: 'small', text: 'Read between' }), start, el('span', { class: 'small', text: 'and' }), end),
+      el('div', { class: 'row gap8', style: 'flex-wrap:wrap' }, address, model, save),
+      el('div', { class: 'row gap8', style: 'flex-wrap:wrap' },
+        el('button', { class: 'btn sm', type: 'button', text: 'Run now', disabled: !s.on, onclick: (ev) => { ev.target.disabled = true; ev.target.textContent = 'Reading…'; send('/api/admin/ai-helper/run'); } }),
+        el('button', { class: 'btn sm', type: 'button', text: s.paused ? 'Carry on' : 'Pause', disabled: !s.on, onclick: () => send('/api/admin/ai-helper', { paused: !s.paused }) }),
+        runs.map((run) => el('button', { class: 'btn sm', type: 'button', text: 'Undo everything from ' + run,
+          onclick: () => { if (confirm('Put back every change the AI helper made on ' + run + '?')) send('/api/admin/ai-helper/undo-run', { run }); } }))),
+      el('p', { class: 'small dim', text: (states[data.state] || 'Waiting: it reads from ' + two(s.start) + '.') + ' ' + tally + '.' }),
+      data.blocked && s.on ? el('p', { class: 'small bad', text: 'It can only suggest until Calibre-Web\'s sign-in is set up: nothing is changed by itself.' }) : null,
+      changes.length ? el('div', { class: 'list' }, changes) : null);
+  }
+  draw();
+  return box;
+}
+
 // Books Family Hub put right by itself (identify.py): only when the catalogues and the file agree. Each change
 // has an Undo, and the switch turns it off; doubtful matches wait in the review queue below instead.
 function identifyPanel() {
@@ -4606,6 +4665,7 @@ async function pageDetails() {
       + 'Reading progress, tags and ratings stay with the book. Afterwards, Copies of the same book may find more spare copies.'),
     data.blocked ? el('p', { class: 'bad' }, data.blocked + ' ', el('a', { href: '#/admin', text: 'Open Admin, Hub' })) : null,
     identifyPanel(),
+    aiHelperPanel(),
     reviewPanel(),
     el('section', { class: 'panel cut' }, head(plural(data.books.length, 'book') + ' to look at', el('button', { class: 'btn sm', type: 'button', text: 'Look again', onclick: again })),
       data.books.length ? list : el('p', { class: 'small dim', text: 'Every book has a real title and author.' }), more));

@@ -324,7 +324,7 @@ class Review:
         return found
 
     def item(self, book, verdict, origin, lines, languages, shares=1, entries=None, rules=None, kind_now=None, force=False,
-             doubts=None):
+             doubts=None, ais=None):
         """One queue item, or None when there is nothing for a person to look at. A book a learned rule sorted
         is "ready": a person already said what books like it are, so it only waits for its library entry to be
         written (one press for the rule's whole batch), and only while the entry still lacks something."""
@@ -340,6 +340,24 @@ class Review:
         doubt = (doubts if doubts is not None else self.hub.identify.doubts()).get(book["id"])
         if doubt and verdict["kind"] != kinds.TABLETOP:
             suggest.update(title=doubt["title"], authors=list(doubt["authors"]), publisher=suggest["publisher"] or doubt["publisher"])
+        # what the AI helper read off the book's first pages (aihelper.py). It fills a gap, it never overrules: a
+        # field the sorter or a catalogue already suggested a change for keeps that suggestion.
+        ai = (ais if ais is not None else self.hub.aihelper.suggestions()).get(book["id"])
+        if ai:
+            if ai.get("title") and "title" not in ai.get("unsure", []) and suggest["title"] == book["title"]:
+                suggest["title"] = ai["title"]
+            if ai.get("authors") and "authors" not in ai.get("unsure", []) and suggest["authors"] == book["authors"]:
+                suggest["authors"] = list(ai["authors"])
+            if ai.get("series") and not suggest["series"]:
+                suggest["series"] = ai["series"]
+                try:
+                    suggest["series_index"] = float(ai.get("number") or "")
+                except ValueError:
+                    suggest["series_index"] = None
+            if ai.get("publisher") and not suggest["publisher"]:
+                suggest["publisher"] = ai["publisher"]
+            suggest["tags"] = suggest["tags"] + [tag for tag in ai.get("tags") or [] if tag.lower() not in [known.lower() for known in suggest["tags"]]]
+            suggest["description"] = ai.get("description") or ""
         folder, _, _ = kinds.split_origin(origin)
         new_game = new_game_from(folder, lines) if UNKNOWN_GAME in verdict["unsure"] else None
         if new_game:
@@ -353,6 +371,8 @@ class Review:
         why = list(verdict["conflicts"]) + [line for line in verdict["unsure"] if not (new_game and line == UNKNOWN_GAME)]
         if doubt and verdict["kind"] != kinds.TABLETOP:
             why.append(doubt["why"])
+        if ai:
+            why.append("Suggested by AI (%s): %s" % (ai.get("model") or "a model", ai.get("why") or "read from the book's first pages."))
         if new_game:
             why.append("A game Family Hub does not know yet: %s." % " › ".join(part for part in (new_game["game"], new_game["edition"]) if part))
         batch, batch_folder, pattern = batch_of(origin, book["title"], book["author"])
@@ -371,7 +391,7 @@ class Review:
         hub = self.hub
         verdicts, reviewed, languages, kind_of = self._verdicts(), self._reviewed(), self._languages(), hub.kind_index()
         lines, learned, origins, games = hub.game_lines(), hub.learned_rules(), None, game_entries(hub.con())
-        doubts = hub.identify.doubts()
+        doubts, ais = hub.identify.doubts(), hub.aihelper.suggestions()
         by_key = {}
         for book in hub.library.all_books():
             by_key.setdefault(book["key"], []).append(book)
@@ -391,7 +411,7 @@ class Review:
                     if book_origin == origin:
                         book_verdict = verdict  # that's the one the saved verdict (pages and all) is about
                 entry = self.item(book, book_verdict, book_origin, lines, languages.get(book["id"], []), len(entries), entries=games,
-                                  rules=learned, kind_now=kind_of.get(key), doubts=doubts)
+                                  rules=learned, kind_now=kind_of.get(key), doubts=doubts, ais=ais)
                 if entry:
                     found.append(entry)
         sizes = {}
@@ -625,6 +645,7 @@ class Review:
                 problems.append("%s: the library manager did not make the change. Does its account have permission to edit books?" % book_fields["title"])
                 continue
             fixed = self._settle(book, book["key"], book_fields, profile_id, verdict, origin, rule_id)
+            self.hub.aihelper.settled(book["id"], book_fields)  # what a person chose, kept beside what the AI said
             done.append({"book_id": book["id"], "title": fixed["shown_title"], "author": fixed["shown_author"], "key": fixed["key"]})
         self._mark_reviewed([entry["book_id"] for entry in done])
         if rule_id and learned:
