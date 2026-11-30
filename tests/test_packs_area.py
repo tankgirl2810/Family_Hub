@@ -236,3 +236,29 @@ def test_film_ideas_leave_out_films_here_and_ones_turned_down(app, monkeypatch):
     assert [idea["title"] for idea in ideas] == ["Twice", "Funny", "Grim"]
     assert ideas[0]["because"] == "Because you have Here and Also here"
     assert ideas[1]["tmdb"] == 20 and ideas[1]["in_library"] is False
+
+
+# ------------------------------------------------------------------ more like this, at the foot of a film's or show's page
+
+def test_more_like_a_show_lists_the_ones_here_sharing_the_most_genres(app, monkeypatch):
+    shows = [{"id": 1, "title": "Voyager", "genres": ["Science Fiction", "Adventure", "Drama"]},
+             {"id": 2, "title": "Same three", "genres": ["Drama", "Adventure", "Science Fiction"], "ratings": {"value": 6}},
+             {"id": 3, "title": "Two, well rated", "genres": ["Science Fiction", "Adventure"], "ratings": {"value": 9}},
+             {"id": 4, "title": "Two, less so", "genres": ["Science Fiction", "Adventure"], "ratings": {"value": 7}},
+             {"id": 5, "title": "One of many", "genres": ["Drama", "Romance", "Comedy", "Family"]},
+             {"id": 6, "title": "Nothing alike", "genres": ["Cooking"]}]
+
+    class Sonarr:
+        name = "sonarr"
+
+        def get(self, path, **params):
+            return next(show for show in shows if show["id"] == 1) if path == "series/1" else shows
+
+    app.hub.config.jellyfin_url = ""
+    with app.app_context():
+        m = app.hub.media
+        monkeypatch.setattr(m, "arr", lambda kind: Sonarr())
+        found = m.more_like("show", 1)
+    # the show itself and ones with no genre in common are left out; shows get no outside suggestions
+    assert [show["title"] for show in found["here"]] == ["Same three", "Two, well rated", "Two, less so", "One of many"]
+    assert found["elsewhere"] == []

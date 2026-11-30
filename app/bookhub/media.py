@@ -140,6 +140,29 @@ def _dicts(answer):
     return [entry for entry in answer if isinstance(entry, dict)] if isinstance(answer, list) else []
 
 
+def _rating(item):
+    """A film's or show's rating out of 10: Sonarr's own, or Radarr's TMDB (or else IMDb) one. 0 when there is none."""
+    ratings = item.get("ratings") or {}
+    for source in (ratings, ratings.get("tmdb"), ratings.get("imdb")):
+        if isinstance(source, dict) and isinstance(source.get("value"), (int, float)) and source["value"]:
+            return source["value"]
+    return 0
+
+
+def _same_genres(item, others, skip):
+    """The films or shows in others sharing a genre with item, most alike first: the larger the share of their
+    genres in common, then the more in common, then the best rated. Ones whose id is in skip are left out."""
+    genres = set(item.get("genres") or [])
+    scored = []
+    for other in _dicts(others):
+        theirs = set(other.get("genres") or [])
+        shared = len(genres & theirs)
+        if shared and other.get("id") not in skip:
+            scored.append((shared / len(genres | theirs), shared, _rating(other), other))
+    scored.sort(key=lambda entry: entry[:3], reverse=True)
+    return [entry[3] for entry in scored]
+
+
 def jellyfin_auth(key):
     """Jellyfin 12 no longer accepts the old X-Emby-Token header; this form works on 10.x too."""
     return {"Authorization": 'MediaBrowser Token="%s"' % key}
@@ -1939,7 +1962,8 @@ class Media:
 
     def more_like(self, kind, arr_id):
         """For one film or show: what else on the server is like it (Jellyfin's "more like this", from genres, cast
-        and the people who made it), and for a film, ones not on the server yet that people who liked it also liked."""
+        and the people who made it, topped up with the ones sharing the most genres), and for a film, ones not on the
+        server yet that people who liked it also liked."""
         arr = self.arr(kind)
         item = arr.get(_item_path(kind, arr_id))
         here = []
@@ -1956,6 +1980,10 @@ class Media:
                     match = mine.get(str((entry.get("ProviderIds") or {}).get(provider) or "-"))
                     if match and match.get("id") != arr_id:
                         here.append(self.summary(match, kind))
+        if len(here) < 12:
+            # Jellyfin not set up, or it found few: top up with the films or shows here sharing the most genres.
+            taken = {entry["id"] for entry in here} | {arr_id}
+            here += [self.summary(match, kind) for match in _same_genres(item, arr.get("movie" if kind == "film" else "series"), taken)][:12 - len(here)]
         elsewhere = self._film_recommendations(item) if kind == "film" else []
         return {"here": here[:12], "elsewhere": elsewhere}
 

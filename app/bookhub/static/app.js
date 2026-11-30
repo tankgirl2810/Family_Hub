@@ -811,7 +811,8 @@ function ideaCard(film, gone) {
       onclick: (event) => api('POST', '/api/media/ideas/dismiss', { tmdb: film.tmdb }).then(() => { event.target.closest('.book').remove(); if (gone) gone(); }).catch(oops) }) : null);
   return posterCard(Object.assign({}, film, { id: null }), extra);
 }
-// Films and TV like this one: on the server already (Jellyfin's "more like this"), and, for a film, ones that
+// Films and TV like this one, at the foot of its page: on the server already (Jellyfin's "more like this", topped up
+// with the ones sharing the most genres), and, for a film, ones that
 // people who liked it also liked, to ask for.
 function moreLikePanel(kind, id) {
   const box = el('div', { class: 'stack' });
@@ -1025,7 +1026,6 @@ async function pageMediaItem(kind, id) {
     el('div', { class: 'bbody wide-panels' },
         canRequestMedia() ? lookingPanel(kind, id, item, again) : null,
         kind === 'show' && canRequestMedia() ? packPanel(id, item) : null,
-        moreLikePanel(kind, id),
         canRequestMedia() ? el('section', { class: 'panel cut' }, head('Pick a version yourself', seasonSel, el('button', { class: 'btn sm',
             type: 'button', text: 'Show versions', onclick: loadReleases })),
           el('p', { class: 'small dim',
@@ -1038,7 +1038,9 @@ async function pageMediaItem(kind, id) {
             if (!(await ask('Remove "' + item.title + '" from the server and delete its files' + (item.size ? ' (' + gb(item.size) + ')' : '') + '? This cannot be undone.',
                 { yes: 'Remove ' + (kind === 'film' ? 'film' : 'show'), danger: true }))) return;
             try { await api('DELETE', '/api/media/' + kind + '/' + id); toast(item.title + ' was removed.'); location.hash = '#/movies'; } catch (err) { oops(err); }
-          } }))) : null));
+          } }))) : null,
+        // Last on the page: what to watch after this one.
+        moreLikePanel(kind, id)));
 }
 
 async function pageMediaSearch() {
