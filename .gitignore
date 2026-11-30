@@ -2,6 +2,7 @@
 # .env is the household's one settings file (every password and key); .env.example is its public template.
 .env
 .env.before-restore
+.env.from-pc
 # A setup file (Admin, Hub, Setup file) holds every password, even though it is locked.
 family-hub-setup-*.zip
 # Its readable notes list every password; unpacked with 7-Zip they land in this folder.
