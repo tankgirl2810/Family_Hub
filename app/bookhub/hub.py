@@ -1083,6 +1083,7 @@ def chores_due(hub, app, tick):
     always("could not check for new visuals", lambda: visuals.sync(hub))
     # downloads nobody is sharing wait at the back of the line
     always("could not check for downloads waiting for seed", hub.media.park_stalled)
+    always("could not file whole-show downloads", hub.media.file_packs)
     every(360, 7, "could not sync Goodreads shelves", lambda: goodreads.sync_all(hub, app.logger.warning))
     every(360, 5, "could not sync reading trackers", trackers)
     return chores

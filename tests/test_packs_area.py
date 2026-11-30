@@ -1,0 +1,238 @@
+"""Whole-show downloads, the book search that does not wait for slow sites, and film suggestions."""
+import json
+import time
+
+from test_app import app, client, login  # noqa: F401
+
+from bookhub import db, integrations, media
+
+
+# ------------------------------------------------------------------ reading a release name
+
+VOYAGER = {"title": "Star Trek: Voyager", "sortTitle": "star trek voyager", "alternateTitles": [],
+           "seasons": [{"seasonNumber": n, "statistics": {"totalEpisodeCount": 0 if n == 0 else 20}} for n in range(0, 8)]}
+
+
+def test_the_seasons_in_a_release_name():
+    assert media._pack_seasons("Star Trek Voyager.1995.S01-S07.1080p.H265", 7) == set(range(1, 8))
+    assert media._pack_seasons("Star Trek Voyager Complete S01-7 480p x264", 7) == set(range(1, 8))
+    assert media._pack_seasons("Star Trek Voyager Complete Season 1 7 480p x264 aac 2 0 (MKV)", 7) == set(range(1, 8))
+    assert media._pack_seasons("Star Trek Voyager (1995) Seasons 1 to 3 DVD", 7) == {1, 2, 3}
+    assert media._pack_seasons("Star Trek Voyager - The Complete Series 1080p", 7) == set(range(1, 8))
+    assert media._pack_seasons("STAR TREK VOYAGER - Season 1-2-3-4-5-6-7 Complete x264", 7) == set(range(1, 8))
+    assert media._pack_seasons("Star Trek Voyager (1995) Season 1 7 S01 S07 (480p DVD", 7) == set(range(1, 8))
+    # one season, or one episode, is not a pack of several
+    assert media._pack_seasons("Star Trek Voyager S01 AI Upscale 720p", 7) is None
+    assert media._pack_seasons("Star Trek Voyager Complete Season 3 720p", 7) is None
+    assert media._pack_seasons("Star Trek Voyager S01E01-E05 1080p", 7) is None
+    assert media._pack_seasons("Star Trek Voyager S03 1080p", 7) is None
+
+
+def test_a_release_is_only_about_the_show_it_names():
+    names = media._show_names(VOYAGER)
+    assert media._about_show("Star Trek Voyager.1995.S01-S07.1080p", names)
+    assert media._about_show("[Group] Star.Trek.Voyager.S01-S07", names)
+    assert media._about_show("Star Trek - Voyager Complete Series", names)
+    original = media._show_names({"title": "Star Trek", "alternateTitles": [{"title": "Star Trek: The Original Series"}]})
+    assert not media._about_show("Star Trek Voyager S01-S07", original)  # a different show that starts the same way
+    assert media._about_show("Star Trek 1966 S01-S03 1080p", original)
+    assert media._about_show("Star Trek The Original Series S01-S03", original)
+
+
+def test_aired_seasons_leave_out_specials_and_empty_seasons():
+    show = {"seasons": [{"seasonNumber": 0, "statistics": {"totalEpisodeCount": 4}}, {"seasonNumber": 1, "statistics": {"totalEpisodeCount": 10}},
+                        {"seasonNumber": 2, "statistics": {"totalEpisodeCount": 0}}]}
+    assert media._aired_seasons(show) == {1}
+
+
+# ------------------------------------------------------------------ the whole show in one download
+
+class FakeSonarr:
+    name = "sonarr"
+
+    def __init__(self, show, queue=(), scan=()):
+        self.show, self.queue, self.scan, self.calls = show, list(queue), list(scan), []
+
+    def __call__(self, method, path, **kw):
+        self.calls.append((method, path, kw))
+        if method == "GET" and path == "manualimport":
+            return self.scan
+        if method == "POST" and path == "command":
+            return {"id": 77}
+        if method == "PUT" and path.startswith("series/"):
+            self.show = kw["json"]
+        return None
+
+    def get(self, path, **params):
+        self.calls.append(("GET", path, params))
+        if path.startswith("series/"):
+            return dict(self.show)
+        if path == "queue":
+            return {"records": self.queue}
+        if path.startswith("command/"):
+            return {"status": "completed"}
+        return []
+
+
+class FakeQbit:
+    """qBittorrent's add, info (by tag), queue moves and delete."""
+
+    def __init__(self):
+        self.torrents, self.moves, self.deleted = [], [], []
+
+    def get(self, url, params=None, timeout=None):
+        tag = (params or {}).get("tag")
+        found = [torrent for torrent in self.torrents if not tag or tag in torrent["tags"]]
+        return type("Reply", (), {"json": lambda self: found, "status_code": 200})()
+
+    def post(self, url, data=None, files=None, timeout=None):
+        if url.endswith("/torrents/add"):
+            self.torrents.append({"hash": "ABC123", "name": "Show.S01-S03", "tags": data.get("tags", ""), "progress": 0, "state": "metaDL",
+                                  "content_path": "/data/torrents/tv/Show.S01-S03", "size": 10})
+        elif url.endswith("/torrents/topPrio"):
+            self.moves.append(data["hashes"])
+        elif url.endswith("/torrents/delete"):
+            self.deleted.append(data["hashes"])
+            self.torrents = [torrent for torrent in self.torrents if torrent["hash"].lower() != data["hashes"]]
+        return type("Reply", (), {"status_code": 200, "text": "Ok."})()
+
+
+def _setup(app, monkeypatch, sonarr, qbit):
+    from bookhub import integrations as hub_integrations
+    app.hub.config.qbit_url = "http://qbit:8080"
+    m = app.hub.media
+    monkeypatch.setattr(m, "arr", lambda kind: sonarr)
+    monkeypatch.setattr(m, "configured", lambda kind: kind == "show")
+    monkeypatch.setattr(hub_integrations, "qbit_session", lambda config: qbit)
+    monkeypatch.setattr(media._time, "sleep", lambda seconds: None)
+    return m
+
+
+def test_a_whole_show_download_replaces_the_single_episodes_and_files_itself(app, monkeypatch):
+    show = dict(VOYAGER, id=19, title="Show", monitored=True)
+    queue = [{"id": 1, "seriesId": 19, "downloadId": "EP1", "title": "Show S01E01", "episode": {"seasonNumber": 1}},
+             {"id": 2, "seriesId": 19, "downloadId": "EP9", "title": "Show S09E01", "episode": {"seasonNumber": 9}}]
+    scan = [{"path": "/data/torrents/tv/Show.S01-S03/Show.S01E01.mkv", "seasonNumber": 1, "episodes": [{"id": 501}],
+             "quality": {"quality": {"name": "HDTV-1080p"}}, "rejections": []},
+            {"path": "/data/torrents/tv/Show.S01-S03/sample.mkv", "seasonNumber": 1, "episodes": [{"id": 501}],
+             "quality": {"quality": {"name": "HDTV-1080p"}}, "rejections": [{"type": "permanent", "reason": "Sample"}]}]
+    sonarr, qbit = FakeSonarr(show, queue, scan), FakeQbit()
+    with app.app_context():
+        m = _setup(app, monkeypatch, sonarr, qbit)
+        monkeypatch.setattr(m, "_send_direct", lambda link, category, tags="": qbit.post("x/torrents/add", data={"tags": tags}) and qbit)
+        sent = m._send_pack(19, {"title": "Show.S01-S03", "link": "magnet:?xt=urn:btih:abc123", "seasons": [1, 2, 3]}, "Nicky")
+        assert sent["pack"] and qbit.moves == ["abc123"]  # first in line
+        removed = [call for call in sonarr.calls if call[0] == "DELETE"]
+        assert removed and removed[0][2]["json"] == {"ids": [1]}  # season 9 is not in the pack: kept
+        assert sonarr.show["monitored"] is False  # Sonarr waits meanwhile
+        # not finished yet: nothing filed
+        m.file_packs(background=False)
+        assert not [call for call in sonarr.calls if call[1] == "manualimport"]
+        # finished: every episode Sonarr can place is filed in one go, the sample stays behind
+        qbit.torrents[0].update(progress=1, state="stoppedUP")
+        m.file_packs(background=False)
+        command = [call for call in sonarr.calls if call[0] == "POST" and call[1] == "command"][-1][2]["json"]
+        assert command["name"] == "ManualImport" and [entry["path"] for entry in command["files"]] == [scan[0]["path"]]
+        assert command["files"][0]["seriesId"] == 19 and command["files"][0]["episodeIds"] == [501]
+        # filing done: qBittorrent lets go of it, and Sonarr looks after the show again
+        m.file_packs(background=False)
+        assert qbit.deleted == ["abc123"]
+        m.file_packs(background=False)
+        assert sonarr.show["monitored"] is True
+        assert json.loads(db.kv_get(app.hub.con(), "media:packs")) == {}
+
+
+def test_a_whole_show_search_lists_only_packs_of_that_show(app, monkeypatch):
+    show = dict(VOYAGER, id=19)
+    sonarr = FakeSonarr(show)
+    answers = {"/api/v1/indexer": [{"id": 3, "name": "Site", "enable": True}],
+               "/api/v1/search": [{"guid": "a", "title": "Star Trek Voyager.1995.S01-S07.1080p", "magnetUrl": "magnet:a", "seeders": 9, "size": 5},
+                                  {"guid": "b", "title": "Star Trek Voyager S01 720p", "magnetUrl": "magnet:b"},
+                                  {"guid": "c", "title": "Star Trek Picard S01-S03 1080p", "magnetUrl": "magnet:c"},
+                                  {"guid": "d", "title": "Star Trek Voyager Seasons 1 to 3 DVD", "magnetUrl": "magnet:d", "seeders": 50}]}
+    app.hub.config.prowlarr_url = "http://prowlarr:9696"
+    with app.app_context():
+        m = app.hub.media
+        monkeypatch.setattr(m, "arr", lambda kind: sonarr)
+        monkeypatch.setattr(m, "_key", lambda service: "k")
+        monkeypatch.setattr(media, "_call", lambda method, url, headers, **kw: answers[url.replace("http://prowlarr:9696", "")])
+        job = m.start_pack_search(19)
+        for _ in range(100):
+            found = m.pack_search(job)
+            if found["done"]:
+                break
+            time.sleep(0.02)
+    assert [entry["guid"] for entry in found["found"]] == ["a", "d"]  # the whole show first, then the most seasons
+    assert found["found"][0]["whole"] and found["found"][1]["seasons"] == [1, 2, 3]
+
+
+def test_sonarr_loses_its_size_cap(app, monkeypatch):
+    sizes = [{"id": 1, "quality": {"name": "HDTV-1080p"}, "minSize": 4, "maxSize": 125}, {"id": 2, "quality": {"name": "WEBDL-2160p"}, "minSize": 35, "maxSize": None}]
+    sonarr = FakeSonarr({})
+    sonarr.get = lambda path, **params: sizes
+    with app.app_context():
+        m = app.hub.media
+        monkeypatch.setattr(m, "arr", lambda kind: sonarr)
+        assert m._ensure_no_size_cap() == "Took the size cap off 1 qualities"
+    put = [call for call in sonarr.calls if call[0] == "PUT"][0]
+    assert put[1] == "qualitydefinition/update" and put[2]["json"] == [dict(sizes[0], maxSize=None)]
+    assert put[2]["json"][0]["minSize"] == 4  # samples and fakes are still turned down
+
+
+# ------------------------------------------------------------------ the book search
+
+def test_the_book_search_does_not_wait_for_a_slow_site(app, monkeypatch):
+    app.hub.config.prowlarr_url, app.hub.config.prowlarr_api_key = "http://prowlarr:9696", "k"
+    monkeypatch.setattr(integrations, "SITE_DEADLINE", 0.5)
+
+    class Reply:
+        def __init__(self, body):
+            self.body = body
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self.body
+
+    def fake_get(url, params=None, headers=None, timeout=None):
+        if url.endswith("/indexer"):
+            return Reply([{"id": 1, "enable": True}, {"id": 2, "enable": True}, {"id": 3, "enable": False}])
+        if params["indexerIds"] == 2:
+            time.sleep(3)  # stuck behind a Cloudflare check
+            return Reply([{"guid": "slow", "title": "Dune.epub"}])
+        return Reply([{"guid": "fast", "title": "Dune.epub", "seeders": 4}, {"guid": "fast", "title": "Dune.epub"}])
+
+    monkeypatch.setattr(integrations.requests, "get", fake_get)
+    started = time.monotonic()
+    results = integrations.prowlarr_search(app.hub.config, "dune")
+    assert time.monotonic() - started < 2.5
+    assert [result["guid"] for result in results] == ["fast"]  # once, and without waiting for the slow site
+
+
+# ------------------------------------------------------------------ film suggestions
+
+def test_film_ideas_leave_out_films_here_and_ones_turned_down(app, monkeypatch):
+    owned = [{"id": 1, "tmdbId": 10, "title": "Here", "genres": ["Comedy"]}, {"id": 2, "tmdbId": 11, "title": "Also here", "genres": ["Comedy"]}]
+    details = {20: {"tmdbId": 20, "title": "Funny", "genres": ["Comedy"], "ratings": {"tmdb": {"value": 7, "votes": 900}}},
+               30: {"tmdbId": 30, "title": "Grim", "genres": ["War"], "ratings": {"tmdb": {"value": 7.5, "votes": 900}}},
+               50: {"tmdbId": 50, "title": "Twice", "genres": ["War"], "ratings": {"tmdb": {"value": 6, "votes": 900}}}}
+    recommended = {10: [11, 20, 30, 40, 50], 11: [10, 50]}
+
+    class Radarr:
+        name = "radarr"
+
+        def get(self, path, **params):
+            return details.get(params["tmdbId"]) if path == "movie/lookup/tmdb" else owned
+
+    with app.app_context():
+        m = app.hub.media
+        monkeypatch.setattr(m, "arr", lambda kind: Radarr())
+        monkeypatch.setattr(m, "configured", lambda kind: kind == "film")
+        monkeypatch.setattr(m, "_recommended_ids", lambda film, fresh=None: recommended[film["tmdbId"]])
+        m.dismiss_idea(40)
+        ideas = m.film_ideas()
+    # recommended after two of the household's films first, then the household's taste; nothing here or turned down
+    assert [idea["title"] for idea in ideas] == ["Twice", "Funny", "Grim"]
+    assert ideas[0]["because"] == "Because you have Here and Also here"
+    assert ideas[1]["tmdb"] == 20 and ideas[1]["in_library"] is False

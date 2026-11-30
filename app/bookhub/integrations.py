@@ -10,6 +10,9 @@ from . import db
 TIMEOUT = 25
 # A search asks every site and waits for the slowest; with many sites that is often more than half a minute.
 SEARCH_TIMEOUT = 120
+# Each site is asked on its own; a search answers with what came back within this many seconds. Phones give up
+# on a page that has not answered in about a minute, so this stays well under it.
+SITE_DEADLINE = 25
 BOOK_CATEGORIES = [7000, 7020]  # Newznab/Torznab "Books" and "Books/EBook"
 
 
@@ -19,15 +22,27 @@ class IntegrationError(Exception):
 
 # ---------------------------------------------------------------- Prowlarr
 
-def prowlarr_search(config, query, limit=60):
-    if not config.discover_configured:
-        raise IntegrationError("Search is not set up yet. An admin can add Prowlarr under Admin, Hub, Connections.")
+def _prowlarr_sites(config):
+    """The ids of the sites switched on in Prowlarr, or None if it will not say (then every site is asked at once)."""
     try:
-        reply = requests.get(
-            config.prowlarr_url + "/api/v1/search",
-            params={"query": query, "type": "search", "categories": BOOK_CATEGORIES, "limit": limit},
-            headers={"X-Api-Key": config.prowlarr_api_key}, timeout=SEARCH_TIMEOUT,
-        )
+        reply = requests.get(config.prowlarr_url + "/api/v1/indexer", headers={"X-Api-Key": config.prowlarr_api_key}, timeout=TIMEOUT)
+        reply.raise_for_status()
+        sites = reply.json()
+    except (requests.RequestException, ValueError):
+        return None
+    if not isinstance(sites, list):
+        return None
+    return [site["id"] for site in sites if isinstance(site, dict) and site.get("enable") and isinstance(site.get("id"), int)] or None
+
+
+def _prowlarr_ask(config, query, limit, site=None):
+    """One search through Prowlarr: one site, or every site when site is None. The releases, as Prowlarr lists them."""
+    params = {"query": query, "type": "search", "categories": BOOK_CATEGORIES, "limit": limit}
+    if site is not None:
+        params["indexerIds"] = site
+    try:
+        reply = requests.get(config.prowlarr_url + "/api/v1/search", params=params,
+                             headers={"X-Api-Key": config.prowlarr_api_key}, timeout=SEARCH_TIMEOUT)
         reply.raise_for_status()
         releases = reply.json()
     except requests.Timeout:
@@ -37,6 +52,37 @@ def prowlarr_search(config, query, limit=60):
         raise IntegrationError("Could not reach Prowlarr: %s" % exc)
     if not isinstance(releases, list):
         raise IntegrationError("Prowlarr answered with something that is not a list of results.")
+    return releases
+
+
+def _prowlarr_each_site(config, query, limit, sites):
+    """Ask every site side by side and keep what has come back after SITE_DEADLINE seconds. Asking them all in one
+    go means waiting for the slowest, and one site stuck behind a Cloudflare check holds a search for over a minute:
+    longer than a phone waits for an answer. The sites still asking carry on in the background and are dropped."""
+    from concurrent.futures import ThreadPoolExecutor, wait
+    pool = ThreadPoolExecutor(max_workers=min(len(sites), 16))
+    jobs = [pool.submit(_prowlarr_ask, config, query, limit, site) for site in sites]
+    done, _late = wait(jobs, timeout=SITE_DEADLINE)
+    pool.shutdown(wait=False, cancel_futures=True)
+    releases, errors = [], []
+    for job in done:
+        try:
+            releases.extend(job.result())
+        except IntegrationError as exc:
+            errors.append(exc)
+    if errors and len(errors) == len(jobs):
+        raise errors[0]  # every site failed: Prowlarr itself is the trouble
+    return releases
+
+
+def prowlarr_search(config, query, limit=60):
+    if not config.discover_configured:
+        raise IntegrationError("Search is not set up yet. An admin can add Prowlarr under Admin, Hub, Connections.")
+    sites = _prowlarr_sites(config)
+    releases = _prowlarr_each_site(config, query, limit, sites) if sites else _prowlarr_ask(config, query, limit)
+    seen = set()
+    releases = [release for release in releases if isinstance(release, dict)
+                and not (release.get("guid") in seen or seen.add(release.get("guid")))]
     results = [{
         "guid": release.get("guid"), "indexer_id": release.get("indexerId"), "indexer": release.get("indexer") or "",
         "title": release.get("title") or "", "size": release.get("size") or 0,
@@ -44,7 +90,7 @@ def prowlarr_search(config, query, limit=60):
         "age_days": release.get("age"), "format": guess_format(release.get("title") or ""),
     } for release in releases]
     results.sort(key=lambda result: (result["format"] != "EPUB", -(result["seeders"] or 0)))
-    return results
+    return results[:max(limit, 100)]
 
 
 def prowlarr_grab(config, guid, indexer_id):

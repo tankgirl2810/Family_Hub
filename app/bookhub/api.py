@@ -3351,6 +3351,23 @@ def media_speed_save(who):
     return media_call(lambda: jsonify(hub().media.set_speed(request.get_json(silent=True) or {})))
 
 
+@bp.post("/media/torrents/pause-all")
+@profile_only
+def media_pause_all(who):
+    """Pause every download now; Resume starts only these again."""
+    if not (can_request_media(who) or can_request(who)):
+        return fail("This profile cannot pause downloads. An admin can switch that on.", 403)
+    return media_call(lambda: jsonify(hub().media.pause_all(who["name"])))
+
+
+@bp.post("/media/torrents/resume-all")
+@profile_only
+def media_resume_all(who):
+    if not (can_request_media(who) or can_request(who)):
+        return fail("This profile cannot resume downloads. An admin can switch that on.", 403)
+    return media_call(lambda: jsonify(hub().media.resume_all()))
+
+
 @bp.post("/media/torrents/<torrent_hash>/<action>")
 @profile_only
 def media_torrent_action(who, torrent_hash, action):
@@ -3572,6 +3589,63 @@ def media_versions_grab(who, job_id):
     if not data.get("guid") or not isinstance(data["guid"], str):  # a list or object here would crash the lookup
         return fail("Choose a version first.")
     return media_call(lambda: jsonify(hub().media.grab_found(job_id, data["guid"], bool(data.get("force")))))
+
+
+@bp.get("/media/ideas")
+@profile_only
+def media_ideas(who):
+    """Films not on the server the household might like."""
+    return media_call(lambda: jsonify({"items": hub().media.film_ideas()}))
+
+
+@bp.post("/media/ideas/dismiss")
+@profile_only
+@media_requests_only
+def media_ideas_dismiss(who):
+    tmdb_id = (request.get_json(silent=True) or {}).get("tmdb")
+    if not isinstance(tmdb_id, int) or isinstance(tmdb_id, bool) or tmdb_id <= 0:
+        return fail("Choose a film first.")
+    hub().media.dismiss_idea(tmdb_id)
+    return jsonify({"ok": True})
+
+
+@bp.get("/media/more-like/<kind>/<int:arr_id>")
+@profile_only
+def media_more_like(who, kind, arr_id):
+    if not _kind(kind):
+        return fail("Say films or shows.", 404)
+    return media_call(lambda: jsonify(hub().media.more_like(kind, arr_id)))
+
+
+@bp.post("/media/packs/<int:arr_id>")
+@profile_only
+@media_requests_only
+def media_packs_start(who, arr_id):
+    """Start looking for downloads holding several seasons of a show, or all of it."""
+    return media_call(lambda: jsonify({"job": hub().media.start_pack_search(arr_id)}))
+
+
+@bp.get("/media/packs/<job_id>")
+@profile_only
+def media_packs(who, job_id):
+    return media_call(lambda: jsonify(hub().media.pack_search(job_id)))
+
+
+@bp.post("/media/packs/<job_id>/grab")
+@profile_only
+@media_requests_only
+def media_packs_grab(who, job_id):
+    """Download one whole-show find; the single episodes of those seasons on their way are cancelled."""
+    data = request.get_json(silent=True) or {}
+    if not data.get("guid") or not isinstance(data["guid"], str):
+        return fail("Choose a download first.")
+    return media_call(lambda: jsonify(hub().media.grab_pack(job_id, data["guid"], who["name"])))
+
+
+@bp.get("/media/pack-status/<int:arr_id>")
+@profile_only
+def media_pack_status(who, arr_id):
+    return media_call(lambda: jsonify(hub().media.pack_status(arr_id)))
 
 
 @bp.post("/media/grab")

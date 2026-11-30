@@ -52,6 +52,16 @@ async function api(method, url, body) {
 // replaceChildren would print a missing (null) part as the word "null"; this leaves it out.
 const fill = (node, ...kids) => redraw(node, kids.flat().filter((kid) => kid !== null && kid !== undefined && kid !== false));
 
+// A table whose rows fold into cards on a phone (table.fold in app.css): each cell is labelled with its column.
+function foldTable(table) {
+  const heads = [...table.querySelectorAll('thead th')].map((cell) => cell.textContent.trim());
+  table.querySelectorAll('tbody tr').forEach((row) => [...row.children].forEach((cell, index) => {
+    if (cell.tagName === 'TD' && heads[index]) cell.dataset.label = heads[index];
+  }));
+  table.classList.add('fold');
+  return table;
+}
+
 // Redrawing a page or a panel throws away the button that was pressed, and focus fell back to the top of the
 // document, so a keyboard or screen reader user started again from the sidebar after every star or "Mark read".
 // Before a redraw note what had focus (its words, and which of the same words it was); afterwards focus the
@@ -583,6 +593,13 @@ async function pageMovies(sub, id) {
         item.watch ? el('a', { class: 'btn sm pri', href: item.watch, target: '_blank', rel: 'noopener', 'aria-label': 'Watch ' + item.title + ' in Jellyfin', text: 'Watch' }) : null)))) : null))
       .catch((err) => fill(latest, el('p', { class: 'small warn', text: 'Jellyfin: ' + err.message })));
   }
+  const ideas = el('div');
+  if (appState.media.films) {
+    api('GET', '/api/media/ideas').then((data) => fill(ideas, data.items.length ? el('section', { class: 'panel cut' },
+      head('Suggested for you', el('span', { class: 'small dim', text: 'Not on the server yet: liked by people who liked the films here' })),
+      el('div', { class: 'reel' }, data.items.map((film) => ideaCard(film)))) : null))
+      .catch((err) => { if (!(err instanceof Stale)) fill(ideas); });
+  }
   const nothing = !appState.media.films && !appState.media.shows;
   setMain(
     el('div', { class: 'row between end' }, pageHead('Watch', 'Films and series on the family server.'),
@@ -593,7 +610,7 @@ async function pageMovies(sub, id) {
           guide('14-films-tv-and-the-vpn.md', 'guide 14'), '), then press Connect everything under ', el('a', { href: '#/admin', text: 'Admin' }), '.')
         : el('p', { text: 'Films and TV are not set up on the server yet. Ask an admin to switch them on.' }),
       isAdmin() ? el('a', { class: 'btn pri', href: '#/admin', text: 'Open Admin' }) : null) : null,
-    latest,
+    latest, ideas,
     problems.length ? el('p', { class: 'warn', role: 'status', text: problems.join(' ') }) : null,
     nothing ? null : chips, nothing ? null : count, shelf);
   if (!nothing) draw();
@@ -783,6 +800,104 @@ function lookingPanel(kind, id, item, again) {
     ] : el('button', { class: 'btn pri', type: 'button', text: 'Start looking again', onclick: press('/api/media/looking/' + kind + '/' + id, { on: true }) })));
 }
 
+// A film not on the server, suggested: its poster, a line about it, and asking for it or "Not for us".
+function ideaCard(film, gone) {
+  const extra = el('div', { class: 'stack gap6' },
+    film.because ? el('div', { class: 'small card-line', title: film.because, text: film.because }) : null,
+    film.genres && film.genres.length ? el('div', { class: 'small dim card-line', text: film.genres.join(' · ') }) : null,
+    film.overview ? el('div', { class: 'small dim', title: film.overview, text: film.overview.length > 110 ? film.overview.slice(0, 110) + '…' : film.overview }) : null,
+    canRequestMedia() ? requestControls('film', film) : null,
+    canRequestMedia() ? el('button', { class: 'btn sm', type: 'button', text: 'Not for us', 'aria-label': 'Not for us: ' + film.title,
+      onclick: (event) => api('POST', '/api/media/ideas/dismiss', { tmdb: film.tmdb }).then(() => { event.target.closest('.book').remove(); if (gone) gone(); }).catch(oops) }) : null);
+  return posterCard(Object.assign({}, film, { id: null }), extra);
+}
+// Films and TV like this one: on the server already (Jellyfin's "more like this"), and, for a film, ones that
+// people who liked it also liked, to ask for.
+function moreLikePanel(kind, id) {
+  const box = el('div', { class: 'stack' });
+  api('GET', '/api/media/more-like/' + kind + '/' + id).then((data) => {
+    fill(box, data.here.length ? el('section', { class: 'panel cut' }, head('More like this on the server'),
+        el('div', { class: 'reel' }, data.here.map((item) => posterCard(item, mediaState(item))))) : null,
+      data.elsewhere.length ? el('section', { class: 'panel cut' }, head('Not on the server yet', el('span', { class: 'small dim', text: 'Liked by people who liked this' })),
+        el('div', { class: 'reel' }, data.elsewhere.map((film) => ideaCard(film)))) : null);
+  }).catch((err) => { if (!(err instanceof Stale)) fill(box); });
+  return box;
+}
+
+// The whole show in one download: for a finished or older show, one download holding several seasons (or all of
+// them) instead of an episode at a time. Sonarr never picks these itself; Family Hub files every episode when it is done.
+function seasonsWord(seasons) {
+  if (!seasons.length) return '';
+  const runs = [];
+  seasons.forEach((number) => { const last = runs[runs.length - 1]; if (last && number === last[1] + 1) last[1] = number; else runs.push([number, number]); });
+  return (seasons.length > 1 ? 'Seasons ' : 'Season ') + runs.map(([from, to]) => from === to ? from : from + '–' + to).join(', ');
+}
+function packPanel(id, item) {
+  const now = el('div', { class: 'stack gap8' });
+  const status = el('div', { class: 'stack gap8', role: 'status', 'aria-live': 'polite' });
+  const list = el('div', { class: 'stack' });
+  let polling = null, stopped = false;
+  async function showNow() {
+    let data;
+    try { data = await api('GET', '/api/media/pack-status/' + id); } catch (err) { if (!(err instanceof Stale)) fill(now); return; }
+    fill(now, data.packs.map((pack) => el('div', { class: 'stack gap6' },
+      el('div', { class: 'row between gap8' }, el('strong', { class: 'card-line', text: pack.name }),
+        el('span', { class: 'small dim', text: pack.filing ? 'Filing the episodes…' : pack.state })),
+      pack.progress < 1 ? bar(Math.max(2, Math.round(pack.progress * 100)), Math.round(pack.progress * 100) + '% of ' + gb(pack.size)
+          + (pack.seeds ? ' · ' + plural(pack.seeds, 'sharer') : '')) : null)));
+    if (data.packs.length) now.append(el('p', { class: 'small dim', text: 'Sonarr waits while this downloads. When it is done every episode is filed by itself, then Sonarr looks for anything it lacked.' }));
+  }
+  function table(job, rows) {
+    return el('div', { class: 'scroll' }, foldTable(el('table', {},
+      el('thead', {}, el('tr', {}, ['Title', 'Holds', 'Quality', 'Size', 'Site', 'Seeders', ''].map((heading, index) => el('th',
+          { scope: 'col', class: index === 3 || index === 5 ? 'num' : '', text: heading })))),
+      el('tbody', {}, rows.map((row) => {
+        const btn = el('button', { class: 'btn sm' + (row.whole ? ' pri' : ''), type: 'button', text: 'Use this', 'aria-label': 'Download ' + row.title });
+        btn.onclick = async () => {
+          if (!(await ask('Download "' + row.title + '" (' + gb(row.size) + ')? It goes first in line. Single episodes of '
+              + seasonsWord(row.seasons).toLowerCase() + ' still on their way are cancelled.', { yes: 'Download it' }))) return;
+          btn.disabled = true;
+          try {
+            const data = await api('POST', '/api/media/packs/' + job + '/grab', { guid: row.guid });
+            btn.textContent = 'Sent'; stopped = true; clearTimeout(polling);
+            toast('On its way, first in line.' + (data.cancelled ? ' ' + plural(data.cancelled, 'single-episode download') + ' it replaces were cancelled.' : ''), false, 7000);
+            showNow();
+          } catch (err) { btn.disabled = false; oops(err); }
+        };
+        return el('tr', {}, el('th', { scope: 'row', class: 'plain', text: row.title }),
+          el('td', { class: row.whole ? 'ok' : '', text: row.whole ? 'The whole show' : seasonsWord(row.seasons) }),
+          el('td', { class: row.quality === 'Cam' || row.quality === 'Remux' ? 'warn' : '', text: row.quality || '?' }),
+          el('td', { class: 'num', text: gb(row.size) }), el('td', { text: row.indexer }),
+          el('td', { class: 'num', text: row.seeders === null || row.seeders === undefined ? '–' : row.seeders }), el('td', {}, btn));
+      })))));
+  }
+  async function look() {
+    clearTimeout(polling); stopped = false;
+    const gen = routeGen;
+    fill(status, el('p', { class: 'small dim', text: 'Starting the search…' })); fill(list);
+    let job;
+    try { job = (await api('POST', '/api/media/packs/' + id)).job; } catch (err) { if (!(err instanceof Stale)) fill(status, el('p', { class: 'small bad', text: err.message })); return; }
+    let shown = -1;
+    async function poll() {
+      if (stopped || gen !== routeGen || !document.body.contains(list)) return;
+      let data;
+      try { data = await api('GET', '/api/media/packs/' + job); } catch (err) { if (!(err instanceof Stale)) fill(status, el('p', { class: 'small bad', text: err.message })); return; }
+      const pct = data.sites ? Math.round(100 * data.answered / data.sites) : 100;
+      fill(status, data.done ? el('p', { class: data.found.length ? 'small ok' : 'small dim', text: data.found.length
+          ? plural(data.found.length, 'download') + ' with several seasons (' + data.seconds + ' s). The whole show first, then the most seasons, the best quality and the most sharers.'
+          : 'No site has the show in one download right now. Sonarr carries on getting it season by season.' })
+        : bar(Math.max(3, pct), pct + '% of sites have answered · ' + plural(data.found.length, 'download') + ' so far'));
+      if (data.found.length !== shown && !list.contains(document.activeElement)) { shown = data.found.length; fill(list, data.found.length ? table(job, data.found) : null); }
+      if (!data.done) polling = setTimeout(poll, 1500);
+    }
+    poll();
+  }
+  showNow();
+  return el('section', { class: 'panel cut' }, head('The whole show in one download', el('button', { class: 'btn sm', type: 'button', text: 'Find one', onclick: look })),
+    el('p', { class: 'small dim', text: 'For a finished or older show: one download with every season (or several) instead of an episode at a time, usually far better shared. '
+        + 'Sonarr never picks these itself. When it finishes, every episode is filed by itself.' }), now, status, list);
+}
+
 async function pageMediaItem(kind, id) {
   const item = await api('GET', '/api/media/item/' + kind + '/' + id);
   if (!item.downloaded && item.monitored) Tracker.follow(kind, id);
@@ -795,7 +910,7 @@ async function pageMediaItem(kind, id) {
   let polling = null;
   const sent = () => toast('On its way. Happy to keep this one? Press Stop looking once it is on the server, or it may be swapped for a better copy later.', false, 7000);
   function checkedTable(rows) {
-    return rows.length ? el('div', { class: 'scroll' }, el('table', {},
+    return rows.length ? el('div', { class: 'scroll' }, foldTable(el('table', {},
       el('thead', {}, el('tr', {}, ['Title', 'Quality', 'Size', 'Indexer', 'Seeders', ''].map((heading, index) => el('th', { scope: 'col',
           class: index === 2 || index === 4 ? 'num' : '', text: heading })))),
       el('tbody', {}, rows.map((row) => {
@@ -807,10 +922,10 @@ async function pageMediaItem(kind, id) {
         return el('tr', {}, el('th', { scope: 'row', class: 'plain' }, row.title, row.rejected ? el('div', { class: 'small warn', text: 'Would not be picked: ' + row.why }) : null),
           el('td', { text: row.quality }), el('td', { class: 'num', text: gb(row.size) }), el('td', { text: row.indexer }),
           el('td', { class: 'num', text: row.seeders === null || row.seeders === undefined ? '–' : row.seeders }), el('td', {}, btn));
-      })))) : el('p', { class: 'small dim', text: 'The indexers have nothing for this right now.' });
+      }))))) : el('p', { class: 'small dim', text: 'The indexers have nothing for this right now.' });
   }
   function foundTable(job, rows) {
-    return rows.length ? el('div', { class: 'scroll' }, el('table', {},
+    return rows.length ? el('div', { class: 'scroll' }, foldTable(el('table', {},
       el('thead', {}, el('tr', {}, ['Title', 'Quality (from its name)', 'Size', 'Site', 'Seeders', ''].map((heading, index) => el('th',
           { scope: 'col', class: index === 2 || index === 4 ? 'num' : '', text: heading })))),
       el('tbody', {}, rows.map((row) => {
@@ -821,7 +936,8 @@ async function pageMediaItem(kind, id) {
           btn.disabled = true;
           try {
             const data = await api('POST', '/api/media/versions/' + job + '/grab', { guid: row.guid, force });
-            if (data.ok) { btn.textContent = 'Sent'; note.textContent = data.direct ? 'Sent straight to qBittorrent. If ' + (kind === 'film' ? 'Radarr' : 'Sonarr') + ' cannot tell what it is, file it from its Activity page.' : ''; sent(); return; }
+            if (data.ok) { btn.textContent = 'Sent'; note.textContent = data.pack ? 'Several seasons in one download: sent first in line, and every episode is filed by itself when it is done.'
+              : data.direct ? 'Sent straight to qBittorrent. If ' + (kind === 'film' ? 'Radarr' : 'Sonarr') + ' cannot tell what it is, file it from its Activity page.' : ''; sent(); return; }
             note.textContent = (kind === 'film' ? 'Radarr' : 'Sonarr') + ' turned it down: ' + data.why;
             btn.textContent = 'Use this anyway'; btn.dataset.force = '1'; btn.classList.remove('pri'); btn.disabled = false;
           } catch (err) { btn.disabled = false; oops(err); }
@@ -830,7 +946,7 @@ async function pageMediaItem(kind, id) {
           el('td', { class: row.quality === 'Cam' || row.quality === 'Remux' ? 'warn' : '', text: row.quality || '?' }), el('td',
               { class: 'num', text: gb(row.size) }), el('td', { text: row.indexer }),
           el('td', { class: 'num', text: row.seeders === null || row.seeders === undefined ? '–' : row.seeders }), el('td', {}, btn));
-      })))) : null;
+      }))))) : null;
   }
   async function loadReleases() {
     clearTimeout(polling);
@@ -908,6 +1024,8 @@ async function pageMediaItem(kind, id) {
     // The working panels use the whole width, so the list of versions fits without scrolling sideways.
     el('div', { class: 'bbody wide-panels' },
         canRequestMedia() ? lookingPanel(kind, id, item, again) : null,
+        kind === 'show' && canRequestMedia() ? packPanel(id, item) : null,
+        moreLikePanel(kind, id),
         canRequestMedia() ? el('section', { class: 'panel cut' }, head('Pick a version yourself', seasonSel, el('button', { class: 'btn sm',
             type: 'button', text: 'Show versions', onclick: loadReleases })),
           el('p', { class: 'small dim',
@@ -1160,11 +1278,11 @@ async function pageDownloads() {
   setMain(
     pageHead('Downloads', 'Everything being downloaded for the hub. Ask for films and TV in ', el('a', { href: '#/movies/search', text: 'Films and TV, Search' }),
       ' and for books in ', el('a', { href: '#/discover', text: 'Books, Discover' }), '.'),
+    speedPanel(),
     el('section', { class: 'panel cut' }, head('Every download', isAdmin() ? vpnLine : null),
       el('p', { class: 'small dim', text: (isAdmin() ? 'In the order qBittorrent works through them. Three download at once; the rest wait their turn. '
         + 'One nobody has shared for ten minutes goes to the back, paused, marked waiting for seed.' : 'Three download at once; the rest wait their turn.')
         + (hasSeries ? ' Chapters of followed manga and manhwa come after them, in the series server\'s own order.' : '') }), chips, list),
-    speedPanel(),
     isAdmin() ? sortPanel() : null,
     el('div', { class: 'cols2' },
       el('section', { class: 'panel cut' }, head('Films and TV added'), added),
@@ -1224,89 +1342,133 @@ function timeLeft(sec) {
   return hours >= 48 ? Math.round(hours / 24) + ' days' : hours ? hours + ' h ' + minutes + ' min' : Math.max(minutes, 1) + ' min';
 }
 
-// One slider for how fast downloads may go, from no limit to a trickle, in small steps, saved when it is let go;
-// or type an exact speed. Uploads follow at a quarter of the download limit, since uploading is what slows the
-// house's internet most. Under it, the last five minutes of speed, and what every download is doing.
+// Download speed, at the top of Downloads. Quiet hours (2am to 6am unless changed) have their own limits, none by
+// default; the rest of the day downloads are held to a speed that leaves room for work calls and games. qBittorrent's
+// own timetable switches between the two, so it carries on when the hub is away. The slider is the quick change
+// for the speed outside quiet hours (or the only speed, with quiet hours off). Pause all stops every download that is
+// going, and Resume starts only those again. Under it, the last five minutes of speed.
 const SPEED_STEPS = [0, 100, 75, 50, 40, 30, 25, 20, 15, 12, 10, 8, 6, 5, 4, 3, 2.5, 2, 1.5, 1, 0.75, 0.5, 0.25, 0.1].map((mb) => Math.round(mb * 1048576));
 const SPEED_HISTORY = 60;  // checks kept for the chart, five seconds apart
+const toMb = (bytes) => bytes ? String(+(bytes / 1048576).toFixed(1)) : '';
+const fromMb = (text) => { const mb = parseFloat(text); return String(text).trim() === '' || !(mb > 0) ? 0 : Math.max(16384, Math.round(mb * 1048576)); };
 function speedPanel() {
   const box = el('div', { class: 'stack' }, el('p', { class: 'small dim', role: 'status', text: 'Asking qBittorrent…' }));
-  const now = el('span', { class: 'small dim' });
-  const summary = el('strong', { text: 'Speed' });
-  const counts = el('p', { class: 'small', role: 'status' });
+  const now = el('span', { class: 'small dim', role: 'status' });
+  const counts = el('p', { class: 'small' });
   const chart = el('div', { class: 'speed-chart' });
+  const holdBox = el('div', { class: 'row gap8 wrap' });
   const history = [];
   const gen = routeGen;
-  let limitNow = 0;
+  let info = null, canChange = false;
   const words = (limit) => limit ? 'Up to ' + speed(limit) : 'No limit: as fast as it goes';
-  function save(limit) {
-    const up = limit ? Math.max(65536, Math.round(limit / 4)) : 0;
-    api('POST', '/api/media/speed', { down_limit: limit, up_limit: up, slow_mode: false })
-      .then(() => { limitNow = limit; summary.textContent = 'Speed: ' + (limit ? 'up to ' + speed(limit) : 'no limit'); toast(limit ? 'Downloads now go up to ' + speed(limit) + ', uploads up to ' + speed(up) + '.' : 'Downloads go as fast as they can.'); })
-      .catch((err) => { if (!(err instanceof Stale)) { oops(err); drawn = false; } });  // the next check puts the slider back
+  const send = (body, said) => api('POST', '/api/media/speed', body).then((data) => { info = data; draw(); if (said) toast(said); })
+    .catch((err) => { if (!(err instanceof Stale)) { oops(err); draw(); } });
+  // The speed outside quiet hours is qBittorrent's slow-mode limit; with quiet hours off it is the normal limit.
+  const dayLimit = () => info.quiet.on ? info.slow_down : (info.slow_mode ? info.slow_down : info.down_limit);
+  const dayUp = () => info.quiet.on ? info.slow_up : (info.slow_mode ? info.slow_up : info.up_limit);
+  function saveDay(down, up) {
+    const body = info.quiet.on ? { slow_down: down, slow_up: up } : { down_limit: down, up_limit: up, slow_mode: false };
+    send(body, down ? 'Downloads ' + (info.quiet.on ? 'outside quiet hours ' : '') + 'go up to ' + speed(down) + (up ? ', uploads up to ' + speed(up) : '') + '.' : 'Downloads go as fast as they can.');
   }
-  function draw(info) {
-    const limit = info.slow_mode ? info.slow_down : info.down_limit;
-    limitNow = limit;
-    summary.textContent = 'Speed: ' + (limit ? 'up to ' + speed(limit) : 'no limit');
-    // The step closest to the current limit (a limit typed in or set elsewhere shows on the nearest).
-    let at = 0;
+  function inQuietNow() {
+    if (!info.quiet.on) return false;
+    const minutes = (text) => { const [hours, mins] = text.split(':').map(Number); return hours * 60 + mins; };
+    const at = new Date().getHours() * 60 + new Date().getMinutes(), from = minutes(info.quiet.from), to = minutes(info.quiet.to);
+    return from < to ? at >= from && at < to : at >= from || at < to;
+  }
+  function drawHold() {
+    const held = info.held;
+    fill(holdBox, held ? [
+      el('span', { class: 'small warn', text: 'Paused ' + plural(held.count, 'download') + (held.by ? ' (' + held.by + ')' : '') + (held.since ? ' · ' + ago(held.since).toLowerCase() : '') + '. New ones wait too.' }),
+      el('button', { class: 'btn pri', type: 'button', disabled: !canChange, text: 'Resume', onclick: (event) => {
+        event.target.disabled = true;
+        api('POST', '/api/media/torrents/resume-all').then((data) => { toast(plural(data.resumed, 'download') + ' started again.'); info.held = null; drawHold(); })
+          .catch((err) => { event.target.disabled = false; if (!(err instanceof Stale)) oops(err); });
+      } })]
+      : el('button', { class: 'btn', type: 'button', disabled: !canChange, text: 'Pause all downloads', onclick: (event) => {
+        event.target.disabled = true;
+        api('POST', '/api/media/torrents/pause-all').then((data) => {
+          toast(plural(data.paused, 'download') + ' paused. Resume starts only these again.'); info.held = { count: data.held, since: new Date().toISOString(), by: appState.me && appState.me.name }; drawHold();
+        }).catch((err) => { event.target.disabled = false; if (!(err instanceof Stale)) oops(err); });
+      } }));
+  }
+  function draw() {
+    canChange = info.can_change !== false;
+    const limit = dayLimit();
+    let at = 0;  // the slider step closest to the limit (one typed in shows on the nearest step)
     SPEED_STEPS.forEach((step, index) => { if (Math.abs(Math.log((step || 1e12) / (limit || 1e12))) < Math.abs(Math.log((SPEED_STEPS[at] || 1e12) / (limit || 1e12)))) at = index; });
     const label = el('strong', { class: 'speed-now', text: words(limit) });
-    const canChange = info.can_change !== false;
-    const exact = el('input', { type: 'number', id: 'speed-exact', min: '0', step: '0.1', inputmode: 'decimal', value: limit ? (limit / 1048576).toFixed(1) : '', placeholder: 'No limit',
-      disabled: !canChange, 'aria-label': 'Exact download limit in megabytes per second, empty for no limit' });
+    const dayDown = el('input', { type: 'number', id: 'speed-day-down', min: '0', step: '0.1', inputmode: 'decimal', value: toMb(limit), placeholder: 'No limit', disabled: !canChange });
+    const dayUpBox = el('input', { type: 'number', id: 'speed-day-up', min: '0', step: '0.1', inputmode: 'decimal', value: toMb(dayUp()), placeholder: 'No limit', disabled: !canChange });
     const slider = el('input', { type: 'range', min: '0', max: String(SPEED_STEPS.length - 1), step: '1', value: String(at), disabled: !canChange,
-      'aria-label': 'Download speed limit', 'aria-valuetext': words(limit),
+      'aria-label': 'Download speed ' + (info.quiet.on ? 'outside quiet hours' : 'limit'), 'aria-valuetext': words(limit),
       oninput: (event) => {
         const picked = SPEED_STEPS[+event.target.value];
-        label.textContent = words(picked);
-        exact.value = picked ? (picked / 1048576).toFixed(1) : '';
+        label.textContent = words(picked); dayDown.value = toMb(picked); dayUpBox.value = toMb(picked ? Math.max(65536, Math.round(picked / 10)) : 0);
         event.target.setAttribute('aria-valuetext', words(picked));
       },
-      onchange: (event) => save(SPEED_STEPS[+event.target.value]) });
-    const setExact = el('form', { class: 'row gap8', onsubmit: (event) => {
+      onchange: (event) => { const picked = SPEED_STEPS[+event.target.value]; saveDay(picked, picked ? Math.max(65536, Math.round(picked / 10)) : 0); } });
+    const dayForm = el('form', { class: 'row gap8 wrap end', onsubmit: (event) => { event.preventDefault(); saveDay(fromMb(dayDown.value), fromMb(dayUpBox.value)); } },
+      field('Download, MB/s', dayDown), field('Upload, MB/s', dayUpBox), el('button', { class: 'btn sm', type: 'submit', disabled: !canChange, text: 'Set' }));
+    // quiet hours: on or off, when, and their own limits (none by default)
+    const quietOn = el('input', { type: 'checkbox', id: 'quiet-on', checked: info.quiet.on, disabled: !canChange });
+    const from = el('input', { type: 'time', id: 'quiet-from', value: info.quiet.from, disabled: !canChange, step: '900' });
+    const to = el('input', { type: 'time', id: 'quiet-to', value: info.quiet.to, disabled: !canChange, step: '900' });
+    const quietDown = el('input', { type: 'number', id: 'quiet-down', min: '0', step: '0.1', inputmode: 'decimal', value: toMb(info.down_limit), placeholder: 'No limit', disabled: !canChange });
+    const quietUp = el('input', { type: 'number', id: 'quiet-up', min: '0', step: '0.1', inputmode: 'decimal', value: toMb(info.up_limit), placeholder: 'No limit', disabled: !canChange });
+    const quietForm = el('form', { class: 'stack gap8', onsubmit: (event) => {
       event.preventDefault();
-      const mb = parseFloat(exact.value);
-      const typedLimit = exact.value.trim() === '' || !(mb > 0) ? 0 : Math.max(16384, Math.round(mb * 1048576));
-      label.textContent = words(typedLimit);
-      save(typedLimit);
-    } }, el('label', { class: 'small dim', for: 'speed-exact', text: 'Or exactly' }), exact, el('span', { class: 'small dim', text: 'MB/s' }),
-      el('button', { class: 'btn sm', type: 'submit', disabled: !canChange, text: 'Set' }));
-    fill(box, label,
-      el('div', { class: 'speed-slider' }, el('span', { class: 'small dim', text: 'Fastest' }), slider, el('span', { class: 'small dim', text: 'Slowest' })),
-      setExact,
-      el('p', { class: 'small dim', text: canChange ? 'Slide right when someone needs the internet; downloads keep going, just slower.' : 'This profile can see the speed but not change it.' }),
-      counts, chart);
+      const turningOn = quietOn.checked && !info.quiet.on;
+      const body = { quiet_on: quietOn.checked, quiet_from: from.value, quiet_to: to.value, down_limit: fromMb(quietDown.value), up_limit: fromMb(quietUp.value) };
+      // Switching quiet hours on: the speed set for the rest of the day moves to slow mode's limits, where it now lives.
+      if (turningOn) Object.assign(body, { slow_down: dayLimit(), slow_up: dayUp() });
+      // Switching them off: the speed outside quiet hours becomes the only speed.
+      if (!quietOn.checked && info.quiet.on) Object.assign(body, { down_limit: info.slow_down, up_limit: info.slow_up, slow_mode: false });
+      send(body, quietOn.checked ? 'Quiet hours: ' + from.value + ' to ' + to.value + ', ' + (fromMb(quietDown.value) ? 'up to ' + speed(fromMb(quietDown.value)) : 'no limit') + '.' : 'Quiet hours are off: one speed all day.');
+    } },
+      el('label', { class: 'row gap8', for: 'quiet-on' }, quietOn, el('strong', { text: 'Quiet hours' }), el('span', { class: 'small dim', text: 'when nobody needs the internet' })),
+      el('div', { class: 'row gap8 wrap end' }, field('From', from), field('To', to), field('Download, MB/s', quietDown), field('Upload, MB/s', quietUp),
+        el('button', { class: 'btn sm', type: 'submit', disabled: !canChange, text: 'Save' })));
+    const quietNow = inQuietNow();
+    fill(box,
+      el('p', { class: quietNow ? 'small ok' : 'small', text: !info.quiet.on ? 'One speed all day.'
+          : quietNow ? 'Quiet hours now (' + info.quiet.from + ' to ' + info.quiet.to + '): ' + (info.down_limit ? 'up to ' + speed(info.down_limit) : 'no limit') + '.'
+          : 'Outside quiet hours now. From ' + info.quiet.from + ' to ' + info.quiet.to + ': ' + (info.down_limit ? 'up to ' + speed(info.down_limit) : 'no limit') + '.' }),
+      holdBox,
+      el('div', { class: 'stack gap8' }, el('h3', { text: info.quiet.on ? 'Outside quiet hours' : 'Speed' }), label,
+        el('div', { class: 'speed-slider' }, el('span', { class: 'small dim', text: 'Fastest' }), slider, el('span', { class: 'small dim', text: 'Slowest' })),
+        dayForm,
+        el('p', { class: 'small dim', text: canChange ? 'Slide right when someone needs the internet; downloads keep going, just slower. About a third of the home line\'s '
+          + 'download speed, and a tenth of that for uploads, leaves room for work calls and games without lag.' : 'This profile can see the speed but not change it.' })),
+      quietForm,
+      el('details', { class: 'speed-fold' }, el('summary', { class: 'small', text: 'Speed over the last five minutes' }), counts, chart));
+    drawHold();
   }
-  function tell(info) {
-    const tally = info.counts || {};
+  function tell(data) {
+    const tally = data.counts || {};
     const bits = [[tally.downloading, 'downloading now'], [tally.waiting_turn, 'waiting their turn'], [tally.waiting_seed, 'waiting for seed'], [tally.paused, 'paused'], [tally.done, 'done']]
       .filter(([count]) => count).map(([count, what]) => count + ' ' + what);
-    counts.textContent = bits.length ? bits.join(' · ') + (info.at_once ? ' · ' + info.at_once + ' download at once' : '') : 'Nothing is downloading.';
-    history.push({ down: info.down_now, up: info.up_now, limit: info.slow_mode ? info.slow_down : info.down_limit });
+    counts.textContent = bits.length ? bits.join(' · ') + (data.at_once ? ' · ' + data.at_once + ' download at once' : '') : 'Nothing is downloading.';
+    history.push({ down: data.down_now, up: data.up_now, limit: data.slow_mode ? data.slow_down : data.down_limit });
     if (history.length > SPEED_HISTORY) history.shift();
     fill(chart, speedChart(history));
   }
-  // The controls are drawn from the first answer, or the first one after qBittorrent comes back or a change fails.
+  // The controls are drawn from the first answer (and redrawn after a change); every check updates the speeds.
   async function load() {
     try {
       const data = await api('GET', '/api/media/speed');
-      now.textContent = 'Now: ' + speed(data.down_now) + ' down, ' + speed(data.up_now) + ' up';
-      if (!drawn) { drawn = true; draw(data); }
+      now.textContent = 'Now ' + speed(data.down_now) + ' down, ' + speed(data.up_now) + ' up';
+      if (!info) { info = data; draw(); } else if (!box.contains(document.activeElement)) { const changed = JSON.stringify(info.held) !== JSON.stringify(data.held); info = data; if (changed) drawHold(); }
       tell(data);
     } catch (err) {
       if (err instanceof Stale) return;
       now.textContent = '';
-      if (!drawn) fill(box, el('p', { class: 'small bad', text: err.message }));
+      if (!info) fill(box, el('p', { class: 'small bad', text: err.message }));
     }
     setTimeout(() => { if (gen === routeGen && document.body.contains(box)) load(); }, 5000);
   }
-  let drawn = false;
   load();
-  // Folded to one line: the limit and how fast things are going now. Opened to change it, with the chart.
-  return el('section', { class: 'panel cut' }, el('details', { class: 'speed-fold' },
-    el('summary', { class: 'row' }, summary, now, el('span', { class: 'small', style: 'margin-left:auto;color:var(--accent)', text: 'Change' })), box));
+  return el('section', { class: 'panel cut' }, head('Download speed', now), box);
 }
 
 // Admins: films and TV on the disk that are not filed yet (finished downloads, or copied in from another disk).
@@ -3129,7 +3291,7 @@ async function pageSeries(id) {
               text: file.state === 'making' ? 'Being put together…' : file.state === 'failed' ? 'Could not be made: ' + file.error : 'Waiting to be put together' }))))) : null,
     seriesOwn(info.title),
     el('section', { class: 'panel cut' }, head('Chapters'),
-      list.length ? el('div', { class: 'scroll' }, el('table', { style: 'min-width:760px' },
+      list.length ? el('div', { class: 'scroll' }, foldTable(el('table', { style: 'min-width:760px' },
         el('thead', {}, el('tr', {}, ['Chapter', 'Went up', 'Read', 'On the server', ''].map((heading) => el('th', { scope: 'col', text: heading })))),
         el('tbody', {}, list.map((entry) => el('tr', {},
           el('th', { scope: 'row', style: 'font-weight:' + (entry.read ? 400 : 700) }, el('a', { href: '#/read/' + info.id + '/' + entry.order, text: entry.name })),
@@ -3140,7 +3302,7 @@ async function pageSeries(id) {
           el('td', {}, el('div', { class: 'row' },
             entry.downloaded ? el('a', { class: 'btn', href: '/api/series/chapters/' + entry.id + '/file', 'aria-label': 'Download ' + entry.name + ' as a file', text: 'Download' }) : null,
             el('button', { class: 'btn', type: 'button', 'aria-label': (entry.read ? 'Mark as not read: ' : 'Mark as read: ') + entry.name,
-                text: entry.read ? 'Mark unread' : 'Mark read', onclick: () => mark([entry.id], !entry.read) })))))))) : el('p', { class: 'dim',
+                text: entry.read ? 'Mark unread' : 'Mark read', onclick: () => mark([entry.id], !entry.read) }))))))))) : el('p', { class: 'dim',
                 text: 'No chapters found. Try "Look for new chapters".' })));
 }
 
@@ -4333,8 +4495,8 @@ async function pageTags() {
     tagMergePanel(),
     tagNestPanel(),
     el('section', { class: 'panel cut' }, head(plural(shown.length, 'tag') + ' in use', field('Filter tags', filterBox)),
-      shown.length ? el('div', { class: 'scroll' }, el('table', { style: 'min-width:760px' },
-        el('thead', {}, el('tr', {}, ['Tag', 'Books', 'From', 'Change'].map((heading, index) => el('th', { scope: 'col', class: index === 1 ? 'num' : '', text: heading })))), body))
+      shown.length ? el('div', { class: 'scroll' }, foldTable(el('table', { style: 'min-width:760px' },
+        el('thead', {}, el('tr', {}, ['Tag', 'Books', 'From', 'Change'].map((heading, index) => el('th', { scope: 'col', class: index === 1 ? 'num' : '', text: heading })))), body)))
         : el('p', { class: 'small dim', text: 'No tags yet.' })),
     changed.length ? el('section', { class: 'panel cut' }, head('Hidden or renamed by you'),
       el('div', { class: 'list' }, changed.map((entry) => el('div', { class: 'row between' },
@@ -5135,11 +5297,11 @@ function elsewhereCard(count) {
   const show = el('button', { class: 'btn', type: 'button', text: 'Show them', onclick: async () => {
     try {
       const data = await api('GET', '/api/admin/elsewhere');
-      fill(list, el('table', { style: 'min-width:640px' },
+      fill(list, foldTable(el('table', { style: 'min-width:640px' },
         el('thead', {}, el('tr', {}, ['Book', 'Author', 'On whose Goodreads', ''].map((heading) => el('th', { scope: 'col', text: heading })))),
         el('tbody', {}, data.books.map((book) => el('tr', {}, el('th', { scope: 'row', class: 'plain', text: book.title }), el('td',
             { text: book.author }), el('td', { text: book.people.join(', ') }),
-          el('td', {}, el('a', { class: 'btn', href: '#/discover/' + encodeURIComponent(findQuery(book)), 'aria-label': 'Find the EPUB of ' + book.title, text: 'Find the EPUB' })))))));
+          el('td', {}, el('a', { class: 'btn', href: '#/discover/' + encodeURIComponent(findQuery(book)), 'aria-label': 'Find the EPUB of ' + book.title, text: 'Find the EPUB' }))))))));
       list.hidden = false; show.hidden = true;
     } catch (err) { oops(err); }
   } });
@@ -5617,7 +5779,7 @@ async function pageDiscover(prefill) {
   function drawResults(data) {
     if (!data.results.length) { fill(results, el('p', { class: 'dim', role: 'status', text: 'No results. Try fewer words, or check your indexers in Prowlarr.' })); return; }
     fill(results, el('p', { class: 'small dim', role: 'status', text: plural(data.results.length, 'result') }),
-      el('div', { class: 'scroll' }, el('table', { style: 'min-width:720px' },
+      el('div', { class: 'scroll' }, foldTable(el('table', { style: 'min-width:720px' },
         el('thead', {}, el('tr', {}, ['Title', 'Format', 'Size', 'Indexer', 'Seeders', 'Action'].map((heading, index) => el('th',
             { scope: 'col', class: index === 2 || index === 4 ? 'num' : '', text: heading })))),
         el('tbody', {}, data.results.map((result) => {
@@ -5636,7 +5798,7 @@ async function pageDiscover(prefill) {
           return el('tr', {}, el('th', { scope: 'row', class: 'plain', text: result.title }), el('td', { text: result.format || '?' }), el('td', { class: 'num', text: fileSize(result.size) }),
             el('td', { text: result.indexer }), el('td', { class: 'num', text: result.seeders === null || result.seeders === undefined ? '–' : result.seeders }),
             el('td', {}, result.library_id ? el('a', { class: 'ok', href: '#/book/' + result.library_id, text: 'In library' }) : btn));
-        })))));
+        }))))));
   }
 
   const queue = el('section', { class: 'panel cut' });
