@@ -3602,10 +3602,14 @@ def media_ideas(who):
 @profile_only
 @media_requests_only
 def media_ideas_dismiss(who):
-    tmdb_id = (request.get_json(silent=True) or {}).get("tmdb")
-    if not isinstance(tmdb_id, int) or isinstance(tmdb_id, bool) or tmdb_id <= 0:
+    data = request.get_json(silent=True) or {}
+    number = lambda value: isinstance(value, int) and not isinstance(value, bool) and value > 0  # noqa: E731
+    if number(data.get("tvdb")) and "tmdb" not in data:  # a show: TVDB numbers, kept apart from the films' TMDB ones
+        hub().media.dismiss_show_idea(data["tvdb"])
+        return jsonify({"ok": True})
+    if not number(data.get("tmdb")):
         return fail("Choose a film first.")
-    hub().media.dismiss_idea(tmdb_id)
+    hub().media.dismiss_idea(data["tmdb"])
     return jsonify({"ok": True})
 
 

@@ -1863,6 +1863,16 @@ class Media:
         except ValueError:
             return set()
 
+    def _not_for_us_shows(self):
+        """Shows someone pressed "Not for us" on (TVDB numbers): never suggested again."""
+        try:
+            return set(json.loads(db.kv_get(self.hub.con(), "media:ideas:no-tv") or "[]"))
+        except ValueError:
+            return set()
+
+    def dismiss_show_idea(self, tvdb_id):
+        db.kv_set(self.hub.con(), "media:ideas:no-tv", json.dumps(sorted(self._not_for_us_shows() | {int(tvdb_id)})))
+
     def dismiss_idea(self, tmdb_id):
         gone = self._not_for_us() | {int(tmdb_id)}
         db.kv_set(self.hub.con(), "media:ideas:no", json.dumps(sorted(gone)))
@@ -1962,8 +1972,8 @@ class Media:
 
     def more_like(self, kind, arr_id):
         """For one film or show: what else on the server is like it (Jellyfin's "more like this", from genres, cast
-        and the people who made it, topped up with the ones sharing the most genres), and for a film, ones not on the
-        server yet that people who liked it also liked."""
+        and the people who made it, topped up with the ones sharing the most genres), and ones not on the server yet
+        that people who liked it also liked (for a show, only with a TMDB key)."""
         arr = self.arr(kind)
         item = arr.get(_item_path(kind, arr_id))
         here = []
@@ -1984,7 +1994,7 @@ class Media:
             # Jellyfin not set up, or it found few: top up with the films or shows here sharing the most genres.
             taken = {entry["id"] for entry in here} | {arr_id}
             here += [self.summary(match, kind) for match in _same_genres(item, arr.get("movie" if kind == "film" else "series"), taken)][:12 - len(here)]
-        elsewhere = self._film_recommendations(item) if kind == "film" else []
+        elsewhere = self._film_recommendations(item) if kind == "film" else self._show_recommendations(item)
         return {"here": here[:12], "elsewhere": elsewhere}
 
     def _film_recommendations(self, film, limit=10):
@@ -1996,6 +2006,80 @@ class Media:
         with ThreadPoolExecutor(max_workers=5) as pool:
             found = [entry for entry in pool.map(self._film_details, wanted) if entry]
         return [dict(self.summary(dict(entry, id=None), "film"), in_library=False) for entry in found]
+
+    def _tmdb(self, path, **params):
+        """One answer from TMDB with the household's key: a v3 API key goes in the address, a v4 read access token
+        (a long one starting eyJ) in a header. None when it fails."""
+        key = self.config.tmdb_key.strip()
+        headers = {"Accept": "application/json"}
+        if key.startswith("eyJ"):
+            headers["Authorization"] = "Bearer " + key
+        else:
+            params["api_key"] = key
+        try:
+            reply = requests.get("https://api.themoviedb.org/3/" + path, params=params, headers=headers, timeout=TIMEOUT)
+            return reply.json() if reply.ok else None
+        except (requests.RequestException, ValueError):
+            return None
+
+    def _recommended_shows(self, show):
+        """The TVDB numbers of the shows TMDB readers recommend after this one (its "similar" shows when it has no
+        recommendations yet), kept a week. Empty without a TMDB key or when looking things up outside is off."""
+        if not self.config.tmdb_key or self.hub.config.tag_lookups == "off":
+            return []
+        tvdb_id = show.get("tvdbId")
+        if not tvdb_id:
+            return []
+        con = self.hub.con()
+        key = "media:tvrecs:%s" % tvdb_id
+        try:
+            kept = json.loads(db.kv_get(con, key) or "{}")
+        except ValueError:
+            kept = {}
+        if kept.get("at", 0) >= _time.time() - 7 * 86400:
+            return kept.get("ids", [])
+        tmdb_id = show.get("tmdbId")
+        if not tmdb_id:
+            found = self._tmdb("find/%s" % tvdb_id, external_source="tvdb_id")
+            matches = (found or {}).get("tv_results") or []
+            tmdb_id = matches[0].get("id") if matches and isinstance(matches[0], dict) else None
+        if not tmdb_id:
+            return kept.get("ids", [])
+        answer = self._tmdb("tv/%s/recommendations" % tmdb_id)
+        if answer is None:
+            return kept.get("ids", [])  # TMDB is having a bad day, or the key is wrong: last week's list, or none
+        numbers = [entry.get("id") for entry in _dicts(answer.get("results")) if isinstance(entry.get("id"), int)]
+        if not numbers:
+            numbers = [entry.get("id") for entry in _dicts((self._tmdb("tv/%s/similar" % tmdb_id) or {}).get("results"))
+                       if isinstance(entry.get("id"), int)]
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            outside = list(pool.map(lambda number: (self._tmdb("tv/%s/external_ids" % number) or {}).get("tvdb_id"), numbers[:20]))
+        kept = {"at": _time.time(), "ids": [number for number in outside if isinstance(number, int)]}
+        db.kv_set(con, key, json.dumps(kept))
+        return kept["ids"]
+
+    def _show_details(self, tvdb_id):
+        """A show not on the server, as Sonarr looks it up: title, year, poster, story, genres, seasons. None if not found."""
+        try:
+            found = self.arr("show").get("series/lookup", term="tvdb:%s" % tvdb_id)
+        except MediaError:
+            return None
+        show = _dicts(found)[0] if _dicts(found) else None
+        return show if show and show.get("title") and show.get("tvdbId") else None
+
+    def _show_recommendations(self, show, limit=10):
+        """Shows not on the server that TMDB readers recommend after this one (needs a TMDB key)."""
+        numbers = self._recommended_shows(show)
+        if not numbers:
+            return []
+        from concurrent.futures import ThreadPoolExecutor
+        have = {entry.get("tvdbId") for entry in _dicts(self.arr("show").get("series"))}
+        gone = self._not_for_us_shows()
+        wanted = [number for number in numbers if number not in have and number not in gone][:limit]
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            found = [entry for entry in pool.map(self._show_details, wanted) if entry]
+        return [dict(self.summary(dict(entry, id=None), "show"), in_library=False) for entry in found]
 
     def _jellyfin_match(self, kind, item):
         """Jellyfin's id for a film or show, matched by its TMDB or TVDB number, or None."""

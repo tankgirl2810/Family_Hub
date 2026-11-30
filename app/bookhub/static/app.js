@@ -806,14 +806,14 @@ function ideaCard(film, gone) {
     film.because ? el('div', { class: 'small card-line', title: film.because, text: film.because }) : null,
     film.genres && film.genres.length ? el('div', { class: 'small dim card-line', text: film.genres.join(' · ') }) : null,
     film.overview ? el('div', { class: 'small dim', title: film.overview, text: film.overview.length > 110 ? film.overview.slice(0, 110) + '…' : film.overview }) : null,
-    canRequestMedia() ? requestControls('film', film) : null,
+    canRequestMedia() ? requestControls(film.kind === 'show' ? 'show' : 'film', film) : null,
     canRequestMedia() ? el('button', { class: 'btn sm', type: 'button', text: 'Not for us', 'aria-label': 'Not for us: ' + film.title,
-      onclick: (event) => api('POST', '/api/media/ideas/dismiss', { tmdb: film.tmdb }).then(() => { event.target.closest('.book').remove(); if (gone) gone(); }).catch(oops) }) : null);
+      onclick: (event) => api('POST', '/api/media/ideas/dismiss', film.kind === 'show' ? { tvdb: film.tvdb } : { tmdb: film.tmdb }).then(() => { event.target.closest('.book').remove(); if (gone) gone(); }).catch(oops) }) : null);
   return posterCard(Object.assign({}, film, { id: null }), extra);
 }
 // Films and TV like this one, at the foot of its page: on the server already (Jellyfin's "more like this", topped up
-// with the ones sharing the most genres), and, for a film, ones that
-// people who liked it also liked, to ask for.
+// with the ones sharing the most genres), and ones not on the server yet that people who liked it also liked, to ask
+// for (for a show, only once a TMDB key is set under Admin, Hub, Connections).
 function moreLikePanel(kind, id) {
   const box = el('div', { class: 'stack' });
   api('GET', '/api/media/more-like/' + kind + '/' + id).then((data) => {

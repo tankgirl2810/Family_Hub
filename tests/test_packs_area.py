@@ -262,3 +262,71 @@ def test_more_like_a_show_lists_the_ones_here_sharing_the_most_genres(app, monke
     # the show itself and ones with no genre in common are left out; shows get no outside suggestions
     assert [show["title"] for show in found["here"]] == ["Same three", "Two, well rated", "Two, less so", "One of many"]
     assert found["elsewhere"] == []
+
+
+# ------------------------------------------------------------------ TV shows not on the server yet (TMDB)
+
+def test_a_show_suggests_ones_not_here_from_tmdb(app, monkeypatch):
+    here = [{"id": 1, "title": "Voyager", "tvdbId": 100, "tmdbId": 1855, "genres": ["Science Fiction"]},
+            {"id": 2, "title": "Already here", "tvdbId": 200, "genres": ["Drama"]}]
+    lookups = {300: {"title": "Deep Space Nine", "tvdbId": 300, "year": 1993, "seasons": [{"seasonNumber": 1}]},
+               400: {"title": "Turned down", "tvdbId": 400}, 500: {"title": "Enterprise", "tvdbId": 500, "year": 2001}}
+    tmdb = {"tv/1855/recommendations": {"results": [{"id": 11}, {"id": 12}, {"id": 13}, {"id": 14}]},
+            "tv/11/external_ids": {"tvdb_id": 200}, "tv/12/external_ids": {"tvdb_id": 300},
+            "tv/13/external_ids": {"tvdb_id": 400}, "tv/14/external_ids": {"tvdb_id": 500}}
+    asked = []
+
+    class Sonarr:
+        name = "sonarr"
+
+        def get(self, path, **params):
+            if path == "series/1":
+                return here[0]
+            if path == "series/lookup":
+                found = lookups.get(int(params["term"].split(":")[1]))
+                return [found] if found else []
+            return here
+
+    app.hub.config.jellyfin_url = ""
+    app.hub.config.tmdb_key = "k" * 32
+    with app.app_context():
+        m = app.hub.media
+        monkeypatch.setattr(m, "arr", lambda kind: Sonarr())
+        monkeypatch.setattr(m, "_tmdb", lambda path, **params: asked.append(path) or tmdb.get(path))
+        m.dismiss_show_idea(400)
+        found = m.more_like("show", 1)
+        again = m.more_like("show", 1)
+    # shows here and ones turned down are left out; each can be requested by its TVDB number
+    assert [show["title"] for show in found["elsewhere"]] == ["Deep Space Nine", "Enterprise"]
+    assert found["elsewhere"][0]["tvdb"] == 300 and found["elsewhere"][0]["in_library"] is False
+    assert found["elsewhere"][0]["kind"] == "show" and found["elsewhere"][0]["seasons"]
+    assert again["elsewhere"] == found["elsewhere"]
+    assert asked.count("tv/1855/recommendations") == 1  # kept a week, not asked again
+
+
+def test_no_tmdb_key_means_no_outside_show_suggestions(app, monkeypatch):
+    app.hub.config.tmdb_key = ""
+    with app.app_context():
+        m = app.hub.media
+        monkeypatch.setattr(m, "_tmdb", lambda path, **params: (_ for _ in ()).throw(AssertionError("asked TMDB")))
+        assert m._show_recommendations({"tvdbId": 100, "tmdbId": 1855}) == []
+
+
+def test_a_tmdb_read_access_token_goes_in_a_header(app, monkeypatch):
+    sent = []
+
+    class Reply:
+        ok = True
+
+        def json(self):
+            return {"results": []}
+
+    monkeypatch.setattr(media.requests, "get", lambda url, params=None, headers=None, timeout=None: sent.append((params, headers)) or Reply())
+    with app.app_context():
+        m = app.hub.media
+        app.hub.config.tmdb_key = "eyJhbGciOiJIUzI1NiJ9.token"
+        m._tmdb("tv/1/recommendations")
+        app.hub.config.tmdb_key = "abc123"
+        m._tmdb("tv/1/recommendations")
+    assert sent[0][1]["Authorization"] == "Bearer eyJhbGciOiJIUzI1NiJ9.token" and "api_key" not in sent[0][0]
+    assert sent[1][0]["api_key"] == "abc123" and "Authorization" not in sent[1][1]

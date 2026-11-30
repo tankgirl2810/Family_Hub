@@ -46,6 +46,7 @@ Jellyfin. Your home server already has its own Jellyfin and Prowlarr.
 | Bazarr API key | Read for you by Connect everything | `BAZARR_API_KEY` | Connections → Subtitles (Bazarr). Address `http://bazarr:6767` |
 | Subtitle languages | `en` (already the default) | – | Connections → Subtitles (Bazarr) → Subtitle languages |
 | OpenSubtitles.com sign-in | opensubtitles.com → Sign up | – | Connections → Subtitles (Bazarr) → OpenSubtitles.com user name and password |
+| TMDB API key (optional) | themoviedb.org → free account → Settings → API | `TMDB_API_KEY` | Connections → TV shows (Sonarr) → TMDB API key. Adds TV shows not on the server yet to each show's page |
 | Jellyfin API key | Jellyfin → Dashboard → API Keys → + | `JELLYFIN_API_KEY` | Connections → Watching (Jellyfin) → API key |
 | Jellyfin addresses | `http://jellyfin:8096` for Family Hub; the one you type in a browser for the Watch buttons, e.g. `http://192.168.1.20:8096` | `JELLYFIN_URL` | Connections → Watching (Jellyfin), both addresses |
 | Who may request | Your choice per person | – | Admin → Hub → Profiles → **Can request films and TV** |

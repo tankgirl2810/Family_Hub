@@ -68,8 +68,11 @@ GROUPS = [
      "project. Leave the key empty: Connect everything reads it from Radarr's own settings.",
      [("radarr_url", "Radarr address", "url"), ("radarr_api_key", "API key (optional)", "secret")]),
     ("sonarr", "TV shows (Sonarr)",
-     "Sonarr does the same for TV, and fetches new episodes as they come out. Use http://sonarr:8989 if it runs from this project.",
-     [("sonarr_url", "Sonarr address", "url"), ("sonarr_api_key", "API key (optional)", "secret")]),
+     "Sonarr does the same for TV, and fetches new episodes as they come out. Use http://sonarr:8989 if it runs from this project. "
+     "A TMDB key adds shows not on the server yet to the foot of each show's page, liked by people who liked that show: "
+     "make a free account at themoviedb.org, then Settings, API, and copy the API key (or the read access token).",
+     [("sonarr_url", "Sonarr address", "url"), ("sonarr_api_key", "API key (optional)", "secret"),
+      ("tmdb_key", "TMDB API key (optional, for TV suggestions)", "secret")]),
     ("bazarr", "Subtitles (Bazarr)",
      "Bazarr fetches subtitles for every film and episode. Languages are short codes separated by commas (en, fr). "
      "It uses free sources that need no account; an OpenSubtitles.com account (free, about 20 a day) adds the biggest one. "
@@ -122,6 +125,7 @@ ENV_NAMES = {
     "bazarr_url": "BAZARR_URL", "bazarr_api_key": "BAZARR_API_KEY", "subtitle_langs": "SUBTITLE_LANGUAGES",
     "opensubtitles_user": "OPENSUBTITLES_USER", "opensubtitles_pass": "OPENSUBTITLES_PASS",
     "jellyfin_url": "JELLYFIN_URL", "jellyfin_link": "JELLYFIN_LINK", "jellyfin_api_key": "JELLYFIN_API_KEY",
+    "tmdb_key": "TMDB_API_KEY",
     "gluetun_url": "GLUETUN_URL", "gluetun_api_key": "GLUETUN_API_KEY", "second_copy": "SECOND_COPY",
     "services_user": "SERVICES_USER", "services_pass": "SERVICES_PASSWORD",
     "visuals_repo": "VISUALS_REPO", "visuals_branch": "VISUALS_BRANCH",
