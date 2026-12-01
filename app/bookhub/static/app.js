@@ -514,6 +514,12 @@ document.addEventListener('keydown', (event) => {
   const box = main().querySelector('input[type="search"]:not(:disabled)');
   if (box) { event.preventDefault(); box.focus(); }
 });
+// The mouse wheel over a number box that has focus changes the number in Chrome and stops the page scrolling, so
+// scrolling past a speed box could both alter a setting and seem stuck. Let go of the box; the page scrolls.
+document.addEventListener('wheel', (event) => {
+  const box = event.target;
+  if (box instanceof HTMLInputElement && box.type === 'number' && box === document.activeElement) box.blur();
+}, { passive: true });
 window.addEventListener('hashchange', () => checkMaking());
 window.addEventListener('DOMContentLoaded', route);
 // After signing in: changing the address draws Home by itself; only an address already on Home needs a redraw.
@@ -808,14 +814,24 @@ function ideaCard(film, gone) {
     film.overview ? el('div', { class: 'small dim', title: film.overview, text: film.overview.length > 110 ? film.overview.slice(0, 110) + '…' : film.overview }) : null,
     canRequestMedia() ? requestControls(film.kind === 'show' ? 'show' : 'film', film) : null,
     canRequestMedia() ? el('button', { class: 'btn sm', type: 'button', text: 'Not for us', 'aria-label': 'Not for us: ' + film.title,
-      onclick: (event) => api('POST', '/api/media/ideas/dismiss', film.kind === 'show' ? { tvdb: film.tvdb } : { tmdb: film.tmdb }).then(() => { event.target.closest('.book').remove(); if (gone) gone(); }).catch(oops) }) : null);
+      onclick: (event) => api('POST', '/api/media/ideas/dismiss', film.kind === 'show' ? { tvdb: film.tvdb } : { tmdb: film.tmdb }).then(() => {
+        // Focus goes to the next card along (or the one before) rather than falling back to the top of the page,
+        // and a row left with no cards goes too.
+        const card = event.target.closest('.book'), reel = card.parentNode, section = card.closest('section');
+        const next = card.nextElementSibling || card.previousElementSibling;
+        card.remove();
+        if (next) (next.querySelector('a[href], button') || next).focus({ preventScroll: true });
+        else if (section && reel && !reel.children.length) section.remove();
+        if (gone) gone();
+      }).catch(oops) }) : null);
   return posterCard(Object.assign({}, film, { id: null }), extra);
 }
 // Films and TV like this one, at the foot of its page: on the server already (Jellyfin's "more like this", topped up
 // with the ones sharing the most genres), and ones not on the server yet that people who liked it also liked, to ask
 // for (for a show, only once a TMDB key is set under Admin, Hub, Connections).
 function moreLikePanel(kind, id) {
-  const box = el('div', { class: 'stack' });
+  // Finding ones not on the server can take a few seconds the first time (TMDB is asked): say so meanwhile.
+  const box = el('div', { class: 'stack' }, el('p', { class: 'small dim', role: 'status', text: 'Finding ones like this…' }));
   api('GET', '/api/media/more-like/' + kind + '/' + id).then((data) => {
     fill(box, data.here.length ? el('section', { class: 'panel cut' }, head('More like this on the server'),
         el('div', { class: 'reel' }, data.here.map((item) => posterCard(item, mediaState(item))))) : null,
@@ -1178,7 +1194,7 @@ async function pageDownloads() {
   const gen = routeGen;
   // last: qBittorrent's answer (lastError when it gave none). chapters: the series server's (chaptersError likewise).
   let show = hasClient ? 'all' : 'Chapter', last = null, lastError = null, chapters = null, chaptersError = '';
-  const folds = { failed: false, waiting: false };  // which folded parts of the chapter list are open, kept from one redraw to the next
+  const folds = { failed: false, waiting: false, missing: false, finished: false };  // which folded parts of the list are open, kept from one redraw to the next
   const types = [['all', 'Everything'], ['Film', 'Films'], ['TV', 'TV'], ['Book', 'Books']].concat(hasSeries ? [['Chapter', 'Manga and manhwa']] : []);
   const chips = el('div', { class: 'row gap8', role: 'group', 'aria-label': 'Show' });
   function drawChips() {
@@ -1197,6 +1213,13 @@ async function pageDownloads() {
     if (!force && list.contains(active) && !active.hasAttribute('data-fold')) return;
     // flat(Infinity): the two parts are lists that hold lists of rows, and fill() only opens one list inside another
     fill(list, [hasClient && show !== 'Chapter' ? torrentParts() : null, hasSeries && (show === 'all' || show === 'Chapter') ? chapterParts() : null].flat(Infinity));
+  }
+  // A fold opened by hand stays open when the list is redrawn every few seconds. Closing it each time shrank the
+  // page under the reader and threw them back up it.
+  function kept(key, box) {
+    box.open = !!folds[key];
+    box.addEventListener('toggle', () => { folds[key] = box.open; });
+    return box;
   }
   function torrentParts() {
     if (lastError) return [el('p', { class: 'small bad', role: 'status', text: lastError.message }),
@@ -1219,14 +1242,14 @@ async function pageDownloads() {
       el('div', { class: 'row between' }, el('h3', { class: 'small bad', style: 'margin:0', text: 'Files are missing (' + missing.length + ')' }), last.can_delete ? forgetAll : null),
       el('p', { class: 'small dim', style: 'margin:0',
           text: 'qBittorrent cannot find these downloads\' files, usually because they were moved by hand (or the downloads folder changed). If you already have them, Forget takes them off the list. Nothing is deleted.' }),
-      el('details', {}, el('summary', { class: 'small', text: 'Show them' }), el('div', { class: 'stack', style: 'margin-top:12px' },
-          missing.map((torrent) => torrentRow(torrent, last, loadTorrents))))) : null,
+      kept('missing', el('details', {}, el('summary', { class: 'small', 'data-fold': 'missing', text: 'Show them' }), el('div', { class: 'stack', style: 'margin-top:12px' },
+          missing.map((torrent) => torrentRow(torrent, last, loadTorrents)))))) : null,
       going.length ? going.map((torrent) => torrentRow(torrent, last, loadTorrents))
       : el('p', { class: 'small dim', text: waiting.length ? 'Nothing downloading: everything left is waiting for seed.' : 'Nothing downloading.' }),
       waiting.length ? [el('h3', { class: 'small warn', style: 'margin:8px 0 0', text: 'Waiting for seed (' + waiting.length + ')' }),
         ...waiting.map((torrent) => torrentRow(torrent, last, loadTorrents))] : null,
-      finished.length ? el('details', {}, el('summary', { class: 'small', text: 'Finished (' + finished.length + ')' }),
-        el('div', { class: 'stack', style: 'margin-top:12px' }, finished.map((torrent) => torrentRow(torrent, last, loadTorrents)))) : null];
+      finished.length ? kept('finished', el('details', {}, el('summary', { class: 'small', 'data-fold': 'finished', text: 'Finished (' + finished.length + ')' }),
+        el('div', { class: 'stack', style: 'margin-top:12px' }, finished.map((torrent) => torrentRow(torrent, last, loadTorrents))))) : null];
   }
   async function loadTorrents() {
     clearTimeout(list.timer);
@@ -1718,7 +1741,10 @@ function requestControls(kind, result) {
     el('button', { class: 'chip xs', type: 'button', 'aria-pressed': 'false', text: 'S' + season.number, 'aria-label': 'Season ' + season.number, onclick: (event) => {
       if (picked.has(season.number)) picked.delete(season.number); else picked.add(season.number);
       event.target.setAttribute('aria-pressed', String(picked.has(season.number)));
+      ready();
     } })));
+  // "Pick seasons" with none picked would add the show and download nothing: Request waits for a season.
+  const ready = () => { send.disabled = mode === 'pick' && !picked.size; send.title = send.disabled ? 'Pick at least one season' : ''; };
   const send = el('button', { class: 'btn sm pri', type: 'button', text: 'Request', 'aria-label': 'Request ' + result.title, onclick: async () => {
     send.disabled = true;
     try {
@@ -1731,7 +1757,7 @@ function requestControls(kind, result) {
   if (kind === 'show') {
     box.append(el('div', { class: 'row gap6', role: 'group', 'aria-label': 'Which seasons' }, [['all', 'Whole series'], ['latest', 'Latest season'], ['pick', 'Pick seasons']].map(([key, label]) =>
       el('button', { class: 'chip xs', type: 'button', 'aria-pressed': String(key === mode), text: label, onclick: (event) => {
-        mode = key; event.target.parentNode.querySelectorAll('button').forEach((button) => button.setAttribute('aria-pressed', String(button === event.target))); seasons.hidden = key !== 'pick';
+        mode = key; event.target.parentNode.querySelectorAll('button').forEach((button) => button.setAttribute('aria-pressed', String(button === event.target))); seasons.hidden = key !== 'pick'; ready();
       } }))), seasons);
   }
   box.append(send);
