@@ -9,6 +9,7 @@ Paths such as /data/media/movies are the ones inside the containers (docker-comp
 DATA_ROOT at /data in each of them), not paths on this computer.
 """
 import json
+import threading
 import time as _time
 import re
 from pathlib import Path
@@ -115,6 +116,16 @@ def _quality_from_name(name):
     return ""
 
 
+def _when_stamp(stamp):
+    """Seconds since 1970 for one of the hub's stamps (db.now()); 0 if it cannot be read."""
+    from datetime import datetime, timezone
+    try:
+        when = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return 0
+    return (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).timestamp()
+
+
 def _seconds_between(first, second):
     from datetime import datetime
     try:
@@ -127,6 +138,29 @@ def _seconds_between(first, second):
 def _dicts(answer):
     """The objects in a list a service sent back, or none: an error page or a lone object isn't a list of releases."""
     return [entry for entry in answer if isinstance(entry, dict)] if isinstance(answer, list) else []
+
+
+def _rating(item):
+    """A film's or show's rating out of 10: Sonarr's own, or Radarr's TMDB (or else IMDb) one. 0 when there is none."""
+    ratings = item.get("ratings") or {}
+    for source in (ratings, ratings.get("tmdb"), ratings.get("imdb")):
+        if isinstance(source, dict) and isinstance(source.get("value"), (int, float)) and source["value"]:
+            return source["value"]
+    return 0
+
+
+def _same_genres(item, others, skip):
+    """The films or shows in others sharing a genre with item, most alike first: the larger the share of their
+    genres in common, then the more in common, then the best rated. Ones whose id is in skip are left out."""
+    genres = set(item.get("genres") or [])
+    scored = []
+    for other in _dicts(others):
+        theirs = set(other.get("genres") or [])
+        shared = len(genres & theirs)
+        if shared and other.get("id") not in skip:
+            scored.append((shared / len(genres | theirs), shared, _rating(other), other))
+    scored.sort(key=lambda entry: entry[:3], reverse=True)
+    return [entry[3] for entry in scored]
 
 
 def jellyfin_auth(key):
@@ -204,6 +238,71 @@ def _latest_season(show):
     """The newest season of a show (not the specials), or 1 when Sonarr doesn't list any."""
     numbers = [season["seasonNumber"] for season in (show or {}).get("seasons") or [] if season.get("seasonNumber")]
     return max(numbers) if numbers else 1
+
+
+_PACK_LOCK = threading.Lock()  # the note of whole-show downloads is read and written by two threads
+_PACK_SCANNING = set()  # whole-show downloads Sonarr is reading right now (hashes)
+PACK_TAG = "familyhub-pack-%d"  # qBittorrent's tag on a download holding several seasons of one show (Sonarr's id)
+# What may follow a show's name in a release name: a year, seasons, "complete" and the like. Anything else means a
+# different show ("Star Trek" is not "Star Trek Voyager").
+_AFTER_NAME = re.compile(r"^((19|20)\d\d|s\d{1,2}(e\d+)?|seasons?|complete|series|collection|box|boxset|full|integrale?|\d{3,4}p|\d{1,2}|us|uk)$")
+
+
+def _plain(text):
+    """Lower case, accents and punctuation gone: "Star Trek: Voyager" and "Star.Trek.Voyager" both "star trek voyager"."""
+    import unicodedata
+    text = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().lower().replace("&", " and ")
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
+
+
+def _show_names(show):
+    """Every name a show goes by (Sonarr keeps alternative titles), plain, longest first."""
+    names = {show.get("title") or "", show.get("sortTitle") or ""}
+    names |= {entry.get("title") or "" for entry in _dicts(show.get("alternateTitles"))}
+    plain = {_plain(name) for name in names} | {re.sub(r" (19|20)\d\d$", "", _plain(name)) for name in names}
+    return sorted((name for name in plain if name), key=len, reverse=True)
+
+
+def _about_show(release, names):
+    """Whether a release name is about this show and not another one that starts the same way."""
+    plain = _plain(re.sub(r"^\s*(\[[^\]]*\]\s*)+", "", release))  # "[Group] Name ..." -> "Name ..."
+    for name in names:
+        if plain == name:
+            return True
+        if plain.startswith(name + " ") and _AFTER_NAME.match(plain[len(name):].split()[0]):
+            return True
+    return False
+
+
+def _pack_seasons(release, last):
+    """The seasons a download holds, read from its name, when that is more than one: "S01-S07", "Season 1-7",
+    "Seasons 1 to 3", "Season 1 2 3 4", or "Complete" with no single season named (every season up to last).
+    None otherwise."""
+    low = re.sub(r"[._]+", " ", release.lower())
+    joined = r"\s*(?:-|–|~|to|&|and|,|\s)\s*s?\d{1,2}\b"
+    for run in re.finditer(r"\b(?:seasons?\s*|s)(\d{1,2}\b(?:%s)+)" % joined, low):
+        numbers = []
+        for number in (int(found) for found in re.findall(r"\d{1,2}", run.group(1))):
+            if numbers and number <= numbers[-1]:
+                break  # "Season 1-7 S01-S07" says it twice
+            numbers.append(number)
+        if len(numbers) >= 2:
+            return set(range(numbers[0], numbers[-1] + 1))
+    single = re.search(r"\bs\d{1,2}(e\d+)?\b|\bseason\s*\d", low)
+    if not single and re.search(r"\b(complete|integrale?|all seasons|box ?set)\b", low) and last > 1:
+        return set(range(1, last + 1))
+    return None
+
+
+def _aired_seasons(show):
+    """A show's regular seasons that have at least one episode out (not the specials)."""
+    seasons = set()
+    for season in _dicts(show.get("seasons")):
+        stats = season.get("statistics") or {}
+        number = season.get("seasonNumber") or 0
+        if number > 0 and (stats.get("totalEpisodeCount") or stats.get("episodeCount") or 0) > 0:
+            seasons.add(number)
+    return seasons
 
 
 def _episodes_label(episodes):
@@ -891,29 +990,317 @@ class Media:
             if first.get("rejected"):
                 return {"ok": False, "why": "; ".join(first.get("rejections") or []) or "it does not fit the household rule"}
             return {"ok": True}
+        if kind == "show" and len(_pack_seasons(found["title"], 99) or ()) > 1:
+            # several seasons in one download: Sonarr can never take those, so it goes the whole-show way, which
+            # files every episode when it finishes
+            return self._send_pack(job["arr_id"], found)
+        self._send_direct(found["link"], "movies" if kind == "film" else "tv")
+        return {"ok": True, "direct": True}
+
+    def _send_direct(self, link, category, tags=""):
+        """Hand a download link straight to qBittorrent, in one of Radarr's or Sonarr's folders."""
         from . import integrations
-        session = integrations.qbit_session(self.config)
-        category = "movies" if kind == "film" else "tv"
-        link = found["link"]
         add = self.config.qbit_url + "/api/v2/torrents/add"
+        form = {"category": category}
+        if tags:
+            form["tags"] = tags
         try:
+            session = integrations.qbit_session(self.config)
             if link.startswith("magnet:"):
-                reply = session.post(add, data={"urls": link, "category": category}, timeout=30)
+                reply = session.post(add, data=dict(form, urls=link), timeout=30)
             else:
                 # we fetch the .torrent ourselves: qBittorrent lives inside the VPN box and can't reach the indexer's
                 # link directly. some indexers "download" by redirecting to a magnet, so catch that too
                 body = requests.get(link, timeout=60, allow_redirects=False)
                 if body.is_redirect and (body.headers.get("Location") or "").startswith("magnet:"):
-                    reply = session.post(add, data={"urls": body.headers["Location"], "category": category}, timeout=30)
+                    reply = session.post(add, data=dict(form, urls=body.headers["Location"]), timeout=30)
                 else:
                     body.raise_for_status()
-                    reply = session.post(add, data={"category": category},
+                    reply = session.post(add, data=form,
                                          files={"torrents": ("release.torrent", body.content, "application/x-bittorrent")}, timeout=30)
         except (integrations.IntegrationError, requests.RequestException) as exc:
             raise MediaError("Could not send it to qBittorrent: %s" % exc)
         if reply.status_code >= 400 or "fail" in (reply.text or "").lower():
             raise MediaError("qBittorrent would not take it (%s)." % reply.status_code)
-        return {"ok": True, "direct": True}
+        return session
+
+    # ----------------------------------------------- the whole show in one download
+
+    def start_pack_search(self, arr_id):
+        """Look for downloads holding several seasons of a show, or all of it, as each site answers. Sonarr turns
+        these down ("multi-season releases are not supported") and never picks one itself; for a finished or old
+        show they are often the best-shared way to get it. Returns a job id for pack_search()."""
+        import threading
+        import uuid
+        from concurrent.futures import ThreadPoolExecutor
+        show = self.arr("show").get(_item_path("show", arr_id))
+        prowlarr_key = {"X-Api-Key": self._key("prowlarr")} if self.config.prowlarr_url and self._key("prowlarr") else None
+        if not prowlarr_key:
+            raise MediaError("Looking for whole-show downloads needs Prowlarr: add it under Connections.")
+        try:
+            sites = [(indexer["id"], indexer["name"]) for indexer in _dicts(_call("GET", self.config.prowlarr_url + "/api/v1/indexer", prowlarr_key))
+                     if indexer.get("enable")]
+        except MediaError:
+            sites = []
+        names = _show_names(show)
+        aired = _aired_seasons(show)
+        title = re.sub(r"\s*\((19|20)\d\d\)$", "", show.get("title") or "").replace(":", "")
+        queries = [title, title + " complete"]
+        asks = [(site, query) for site in sites for query in queries]
+        job = {"id": uuid.uuid4().hex, "kind": "show", "arr_id": arr_id, "season": None, "pack": True, "started": _time.time(),
+               "sites": len(asks), "answered": 0, "found": {}, "checked": [], "checked_error": "", "lock": threading.Lock(),
+               "aired": sorted(aired)}
+        _clear_old_jobs()
+        _JOBS[job["id"]] = job
+
+        def ask(pair):
+            (site_id, site_name), query = pair
+            try:
+                rows = _call("GET", self.config.prowlarr_url + "/api/v1/search", prowlarr_key, timeout=SEARCH_TIMEOUT, params={
+                    "query": query, "type": "search", "indexerIds": site_id, "categories": 5000, "limit": 100})
+            except MediaError:
+                rows = []
+            with job["lock"]:
+                job["answered"] += 1
+                for release in _dicts(rows):
+                    name, link = release.get("title") or "", release.get("magnetUrl") or release.get("downloadUrl")
+                    seasons = _pack_seasons(name, max(aired) if aired else 1)
+                    if not (link and release.get("guid") and seasons and len(seasons) > 1 and _about_show(name, names)):
+                        continue
+                    if release["guid"] in job["found"]:
+                        continue
+                    covered = sorted(seasons & aired) if aired else sorted(seasons)
+                    job["found"][release["guid"]] = {
+                        "guid": release["guid"], "title": name, "size": release.get("size") or 0,
+                        "seeders": release.get("seeders"), "indexer": release.get("indexer") or site_name,
+                        "quality": _quality_from_name(name), "link": link, "published": release.get("publishDate") or "",
+                        "seasons": covered, "whole": bool(aired) and aired <= seasons}
+
+        if asks:
+            pool = ThreadPoolExecutor(max_workers=12)
+            for pair in asks:
+                pool.submit(ask, pair)
+            pool.shutdown(wait=False)
+        return job["id"]
+
+    @staticmethod
+    def pack_search(job_id):
+        """Where a whole-show search has got to: the downloads found so far, the whole show first, then the most
+        seasons, the best quality and the most sharers."""
+        job = _JOBS.get(job_id)
+        if not job or not job.get("pack"):
+            raise MediaError("That search has finished or expired. Press the button again.")
+        with job["lock"]:
+            found = sorted(job["found"].values(), key=lambda release: (
+                not release["whole"], -len(release["seasons"]), -QUALITY_RANK.get(release["quality"], 0), -(release["seeders"] or 0)))
+            return {"sites": job["sites"], "answered": job["answered"], "seconds": int(_time.time() - job["started"]),
+                    "done": job["answered"] >= job["sites"], "aired": job["aired"],
+                    "found": [{field: value for field, value in release.items() if field != "link"} for release in found[:80]]}
+
+    def grab_pack(self, job_id, guid, who=""):
+        """Download one whole-show find. See _send_pack."""
+        job = _JOBS.get(job_id)
+        found = job and job.get("pack") and job["found"].get(guid)
+        if not found:
+            raise MediaError("That download is no longer listed. Look again.")
+        return self._send_pack(job["arr_id"], found, who)
+
+    def _send_pack(self, arr_id, found, who=""):
+        """Send a download holding several seasons straight to qBittorrent, first in line, marked with the show's tag.
+        The episode downloads it makes unnecessary (same seasons) are cancelled, and Sonarr stops looking for the show
+        meanwhile so it does not fetch them again one by one. file_packs() files every episode when it is done, then
+        lets Sonarr look again for anything the pack lacked."""
+        arr = self.arr("show")
+        show = arr.get(_item_path("show", arr_id))
+        tag = PACK_TAG % arr_id
+        session = self._send_direct(found["link"], "tv", tags=tag)
+        seasons = set(found.get("seasons") or _pack_seasons(found["title"], 99) or ())
+        packs = self._pack_hashes(session, arr_id)
+        for _ in range(10):  # qBittorrent adds it a moment later
+            if packs:
+                break
+            _time.sleep(0.5)
+            packs = self._pack_hashes(session, arr_id)
+        if packs:
+            self._queue_move(session, packs, "topPrio")
+        # the single episodes of these seasons, still on their way, are no longer wanted
+        cancelled = 0
+        try:
+            records = (arr.get("queue", pageSize=2000, seriesIds=arr_id, includeEpisode="true") or {}).get("records", [])
+        except MediaError:
+            records = []
+        drop = [record["id"] for record in _dicts(records) if record.get("seriesId") == arr_id and record.get("id")
+                and (record.get("downloadId") or "").lower() not in packs
+                and record.get("title") != found["title"]
+                and ((record.get("episode") or {}).get("seasonNumber", record.get("seasonNumber")) in seasons)]
+        if drop:
+            arr("DELETE", "queue/bulk", params={"removeFromClient": "true", "blocklist": "false"}, json={"ids": drop})
+            cancelled = len({record.get("downloadId") for record in records if record.get("id") in drop})
+        with _PACK_LOCK:
+            packs_kept = self._packs()
+            record = packs_kept.get(str(arr_id)) or {"was_monitored": bool(show.get("monitored")), "filed": [], "imports": {}}
+            record.update(title=show.get("title") or "", release=found["title"], seasons=sorted(seasons), by=who or record.get("by", ""),
+                          since=_time.time(), topped=sorted(set(record.get("topped", [])) | set(packs)))
+            packs_kept[str(arr_id)] = record
+            self._keep_packs(packs_kept)
+        if show.get("monitored"):
+            show["monitored"] = False
+            arr("PUT", _item_path("show", arr_id), json=show)
+        return {"ok": True, "direct": True, "pack": True, "cancelled": cancelled}
+
+    def _packs(self):
+        return self._kept("media:packs")
+
+    def _keep_packs(self, packs):
+        db.kv_set(self.hub.con(), "media:packs", json.dumps(packs))
+
+    def _pack_hashes(self, session, arr_id):
+        """The qBittorrent downloads carrying a show's whole-show tag (hashes, lower case)."""
+        try:
+            torrents = session.get(self.config.qbit_url + "/api/v2/torrents/info", params={"tag": PACK_TAG % arr_id}, timeout=8).json()
+        except (requests.RequestException, ValueError):
+            return []
+        return [torrent["hash"].lower() for torrent in _dicts(torrents) if torrent.get("hash")]
+
+    def pack_status(self, arr_id):
+        """A show's whole-show downloads: what each is, how far it has got, and whether its episodes are filed."""
+        from . import integrations
+        record = self._packs().get(str(arr_id))
+        if not record or not self.config.qbit_url:
+            return {"packs": []}
+        try:
+            session = integrations.qbit_session(self.config)
+            torrents = _dicts(session.get(self.config.qbit_url + "/api/v2/torrents/info", params={"tag": PACK_TAG % arr_id}, timeout=8).json())
+        except (integrations.IntegrationError, requests.RequestException, ValueError):
+            torrents = []
+        packs = [{"name": torrent.get("name") or "", "size": torrent.get("size") or 0, "progress": torrent.get("progress") or 0,
+                  "state": TORRENT_WORDS.get(torrent.get("state") or "", torrent.get("state") or ""), "seeds": torrent.get("num_seeds"),
+                  "filing": (torrent.get("hash") or "").lower() in record.get("imports", {})} for torrent in torrents]
+        return {"packs": packs, "seasons": record.get("seasons", []), "release": record.get("release", ""), "filed": len(record.get("filed", []))}
+
+    def file_packs(self, background=True):
+        """Run every minute by the background jobs. Moves new whole-show downloads to the front of the line, files the
+        episodes of finished ones through Sonarr (by the show, so the pack's name does not matter), lets go of the
+        download once filed, and when a show has none left, lets Sonarr look again for anything still missing.
+        Sonarr reading a finished download of a hundred episodes takes minutes, so that runs on its own thread
+        (background=False runs it here, for the tests)."""
+        import threading
+        from . import integrations
+        if not self._packs() or not self.config.qbit_url or not self.configured("show"):
+            return
+        try:
+            session = integrations.qbit_session(self.config)
+            arr = self.arr("show")
+        except (integrations.IntegrationError, MediaError):
+            return
+        with _PACK_LOCK:
+            packs = self._packs()
+            for key, record in list(packs.items()):
+                arr_id = int(key)
+                try:
+                    torrents = _dicts(session.get(self.config.qbit_url + "/api/v2/torrents/info", params={"tag": PACK_TAG % arr_id}, timeout=8).json())
+                except (requests.RequestException, ValueError):
+                    continue
+                imports, filed = record.setdefault("imports", {}), record.setdefault("filed", [])
+                for torrent_hash, command_id in list(imports.items()):  # filing sent earlier: done yet?
+                    try:
+                        state = (arr.get("command/%d" % command_id) or {}).get("status", "")
+                    except MediaError as exc:
+                        state = "completed" if str(exc).startswith("404") else ""  # Sonarr forgets old commands
+                    if state in ("completed", "failed", "aborted", "cancelled", "orphaned"):
+                        imports.pop(torrent_hash)
+                        filed.append(torrent_hash)
+                        record["last_import"] = state
+                        if state == "completed":
+                            self._forget_pack_torrent(session, torrent_hash)
+                fresh = [torrent["hash"].lower() for torrent in torrents if torrent.get("hash") and torrent["hash"].lower() not in record.get("topped", [])]
+                if fresh:
+                    self._queue_move(session, fresh, "topPrio")
+                    record["topped"] = record.get("topped", []) + fresh
+                for torrent in torrents:
+                    torrent_hash = (torrent.get("hash") or "").lower()
+                    if not torrent_hash or torrent_hash in imports or torrent_hash in filed or torrent_hash in _PACK_SCANNING:
+                        continue
+                    if (torrent.get("progress") or 0) < 1 or (torrent.get("state") or "") in ("moving", "checkingUP", "checkingDL", "checkingResumeData"):
+                        continue
+                    _PACK_SCANNING.add(torrent_hash)
+                    if background:
+                        threading.Thread(target=self._file_pack, args=(arr_id, torrent), name="bookhub-pack", daemon=True).start()
+                    else:
+                        _PACK_LOCK.release()
+                        try:
+                            self._file_pack(arr_id, torrent)
+                        finally:
+                            _PACK_LOCK.acquire()
+                        record = self._packs().get(key, record)
+                        packs[key] = record
+                        imports, filed = record.setdefault("imports", {}), record.setdefault("filed", [])
+                waiting = [torrent for torrent in torrents if (torrent.get("hash") or "").lower() not in filed]
+                if not waiting and not imports and (filed or _time.time() - record.get("since", 0) > 600):
+                    # every pack filed (or taken off qBittorrent by hand): Sonarr looks after the show again
+                    if record.get("was_monitored"):
+                        try:
+                            self.set_looking("show", arr_id, True)
+                        except MediaError:
+                            continue  # Sonarr away: try again next minute
+                    packs.pop(key)
+            self._keep_packs(packs)
+
+    def _file_pack(self, arr_id, torrent):
+        """Ask Sonarr to file every episode in one finished whole-show download, and note what it said."""
+        from . import integrations
+        torrent_hash = (torrent.get("hash") or "").lower()
+        try:
+            command_id = self._import_pack(self.arr("show"), arr_id, torrent)
+        except MediaError:
+            _PACK_SCANNING.discard(torrent_hash)  # Sonarr away or slow: try again next minute
+            return
+        try:
+            with _PACK_LOCK:
+                packs = self._packs()
+                record = packs.get(str(arr_id))
+                if record is None:
+                    return
+                if command_id:
+                    record.setdefault("imports", {})[torrent_hash] = command_id
+                else:  # nothing left to file: Sonarr already took the episodes itself
+                    record.setdefault("filed", []).append(torrent_hash)
+                    try:
+                        self._forget_pack_torrent(integrations.qbit_session(self.config), torrent_hash)
+                    except integrations.IntegrationError:
+                        pass
+                self._keep_packs(packs)
+        finally:
+            _PACK_SCANNING.discard(torrent_hash)
+
+    def _import_pack(self, arr, arr_id, torrent):
+        """Ask Sonarr to file every episode in a finished whole-show download. Returns its command id, or None when
+        there is nothing to file. Raises MediaError when Sonarr could not read the folder."""
+        folder = torrent.get("content_path") or (torrent.get("save_path") or "").rstrip("/") + "/" + (torrent.get("name") or "")
+        items = arr("GET", "manualimport", params={"folder": folder, "seriesId": arr_id, "filterExistingFiles": "true"}, timeout=900) or []
+        files = []
+        for item in _dicts(items):
+            episodes = [episode["id"] for episode in _dicts(item.get("episodes")) if episode.get("id")]
+            if not episodes or not item.get("path") or not item.get("quality"):
+                continue
+            if any((rejection.get("type") or "").lower() == "permanent" for rejection in _dicts(item.get("rejections"))):
+                continue  # a sample, or no sound: it stays in the downloads folder, where Films and TV to sort shows it
+            files.append({"path": item["path"], "seriesId": arr_id, "seasonNumber": item.get("seasonNumber"), "episodeIds": episodes,
+                          "quality": item["quality"], "languages": item.get("languages") or [], "releaseGroup": item.get("releaseGroup") or "",
+                          "indexerFlags": item.get("indexerFlags") or 0, "releaseType": item.get("releaseType") or "singleEpisode",
+                          "downloadId": (torrent.get("hash") or "").upper()})
+        if not files:
+            return None
+        command = arr("POST", "command", json={"name": "ManualImport", "importMode": "move", "files": files}) or {}
+        return command.get("id")
+
+    def _forget_pack_torrent(self, session, torrent_hash):
+        """Its episodes have moved into the TV folder: qBittorrent lets go of it. Anything left behind (samples,
+        extras) stays in the downloads folder for Films and TV to sort."""
+        try:
+            session.post(self.config.qbit_url + "/api/v2/torrents/delete", data={"hashes": torrent_hash, "deleteFiles": "false"}, timeout=8)
+        except requests.RequestException:
+            pass
 
     def queue(self):
         """What is downloading now for films and TV, with who asked for it."""
@@ -1075,6 +1462,7 @@ class Media:
         con = self.hub.con()
         stalled = self._kept("media:stalled")  # hash -> when it was first seen with nobody sharing
         parked = self.parked()
+        holding = bool(self._kept("media:held").get("since"))
         try:
             session = integrations.qbit_session(self.config)
             found = {torrent.get("hash"): torrent for torrent in _dicts(session.get(self.config.qbit_url + "/api/v2/torrents/info", timeout=8).json())}
@@ -1107,7 +1495,7 @@ class Media:
             elif not state.startswith(("paused", "stopped")):
                 parked.pop(torrent_hash)  # started again by hand, or by qBittorrent: it is back to normal
                 stalled[torrent_hash] = now
-            elif now - watch.get("checked", 0) >= CHECK_EVERY_MINUTES * 60:
+            elif now - watch.get("checked", 0) >= CHECK_EVERY_MINUTES * 60 and not holding:  # no peeks while all is paused
                 wake.append(torrent_hash)
                 watch.update(checking=now, progress=torrent.get("progress") or 0)
         for torrent_hash in free:
@@ -1203,10 +1591,17 @@ class Media:
                 counts["waiting_turn"] += 1
             else:
                 counts["downloading"] += 1
+        held = self._kept("media:held")
+        clock = lambda hour, minute: "%02d:%02d" % (prefs.get(hour) or 0, prefs.get(minute) or 0)  # noqa: E731
         return {"down_now": info.get("dl_info_speed") or 0, "up_now": info.get("up_info_speed") or 0,
                 "down_limit": max(prefs.get("dl_limit") or 0, 0), "up_limit": max(prefs.get("up_limit") or 0, 0),
                 "slow_down": max(prefs.get("alt_dl_limit") or 0, 0), "slow_up": max(prefs.get("alt_up_limit") or 0, 0),
-                "slow_mode": slow, "counts": counts, "at_once": prefs.get("max_active_downloads") or 0}
+                "slow_mode": slow, "counts": counts, "at_once": prefs.get("max_active_downloads") or 0,
+                # Quiet hours: qBittorrent's own timetable puts its second set of limits (slow mode) on outside them,
+                # so its window runs from the end of the quiet hours to their start.
+                "quiet": {"on": bool(prefs.get("scheduler_enabled")), "from": clock("schedule_to_hour", "schedule_to_min"),
+                          "to": clock("schedule_from_hour", "schedule_from_min"), "every_day": (prefs.get("scheduler_days") or 0) == 0},
+                "held": {"count": len(held.get("hashes") or {}), "since": held.get("since"), "by": held.get("by", "")} if held.get("since") else None}
 
     def set_speed(self, values):
         """Change any of down_limit, up_limit, slow_down, slow_up (bytes per second, 0 for no limit) and slow_mode."""
@@ -1220,6 +1615,17 @@ class Media:
                     prefs[pref] = max(0, int(values[key] or 0))
                 except (TypeError, ValueError):
                     raise MediaError("Speeds must be numbers.")
+        # Quiet hours (from, to as "HH:MM"): the normal limits apply in them, slow mode's limits the rest of the day.
+        if "quiet_on" in values:
+            prefs.update(scheduler_enabled=bool(values["quiet_on"]), scheduler_days=0)
+        for key, (hour, minute) in (("quiet_from", ("schedule_to_hour", "schedule_to_min")), ("quiet_to", ("schedule_from_hour", "schedule_from_min"))):
+            if key in values:
+                found = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", str(values[key] or "").strip())
+                if not found:
+                    raise MediaError("Quiet hours need a time such as 02:00.")
+                prefs.update({hour: int(found.group(1)), minute: int(found.group(2))})
+        if "quiet_from" in values and "quiet_to" in values and str(values["quiet_from"]).strip() == str(values["quiet_to"]).strip():
+            raise MediaError("Quiet hours need to start and end at different times.")
         try:
             session = integrations.qbit_session(self.config)
             if prefs:
@@ -1232,6 +1638,71 @@ class Media:
         except (integrations.IntegrationError, requests.RequestException) as exc:
             raise MediaError("Could not reach qBittorrent: %s" % exc)
         return self.speed()
+
+    def pause_all(self, who=""):
+        """Pause every download that is going (or waiting its turn), and have qBittorrent add new ones paused, until
+        resume_all(). Only the downloads paused here are noted, so resuming leaves alone ones paused before."""
+        from . import integrations
+        self._need_qbit()
+        try:
+            session = integrations.qbit_session(self.config)
+            found = _dicts(session.get(self.config.qbit_url + "/api/v2/torrents/info", timeout=8).json())
+            prefs = session.get(self.config.qbit_url + "/api/v2/app/preferences", timeout=8).json()
+        except (integrations.IntegrationError, requests.RequestException, ValueError) as exc:
+            raise MediaError("Could not reach qBittorrent: %s" % exc)
+        held = self._kept("media:held")
+        hashes = held.get("hashes") or {}
+        going = [torrent for torrent in found if torrent.get("hash") and (torrent.get("progress") or 0) < 1
+                 and not (torrent.get("state") or "").startswith(("paused", "stopped", "error", "missingFiles"))]
+        for torrent in going:
+            hashes[torrent["hash"].lower()] = (torrent.get("state") or "").startswith("forced")  # forced ones are forced again
+        added_stopped = "add_stopped_enabled" if "add_stopped_enabled" in (prefs or {}) else "start_paused_enabled"
+        if not held.get("since"):
+            held.update(since=db.now(), by=who, stopped_before=bool((prefs or {}).get(added_stopped)), pref=added_stopped)
+        held["hashes"] = hashes
+        try:
+            if going:
+                self._start_stop(session, [torrent["hash"] for torrent in going], False)
+            session.post(self.config.qbit_url + "/api/v2/app/setPreferences", data={"json": json.dumps({added_stopped: True})}, timeout=8)
+        except requests.RequestException as exc:
+            raise MediaError("Could not reach qBittorrent: %s" % exc)
+        db.kv_set(self.hub.con(), "media:held", json.dumps(held))
+        return {"paused": len(going), "held": len(hashes)}
+
+    def resume_all(self):
+        """Start again the downloads pause_all() paused, and any added (paused) since. Ones paused by hand before,
+        or waiting for seed, stay as they are."""
+        from . import bookswap, integrations
+        self._need_qbit()
+        held = self._kept("media:held")
+        if not held.get("since"):
+            return {"resumed": 0}
+        try:
+            session = integrations.qbit_session(self.config)
+            found = {torrent["hash"].lower(): torrent for torrent in _dicts(session.get(self.config.qbit_url + "/api/v2/torrents/info", timeout=8).json())
+                     if torrent.get("hash")}
+        except (integrations.IntegrationError, requests.RequestException, ValueError) as exc:
+            raise MediaError("Could not reach qBittorrent: %s" % exc)
+        since = _when_stamp(held["since"])
+        waiting_seed = set(self.parked()) | set(bookswap.given_up(self.hub))
+        mine = dict(held.get("hashes") or {})
+        for torrent_hash, torrent in found.items():  # new while paused: qBittorrent added it paused, for us
+            if torrent_hash not in mine and (torrent.get("added_on") or 0) >= since and (torrent.get("progress") or 0) < 1 \
+                    and (torrent.get("state") or "").startswith(("paused", "stopped")):
+                mine[torrent_hash] = False
+        start = [torrent_hash for torrent_hash in mine if torrent_hash in found and torrent_hash not in waiting_seed]
+        forced = [torrent_hash for torrent_hash in start if mine[torrent_hash]]
+        try:
+            session.post(self.config.qbit_url + "/api/v2/app/setPreferences",
+                         data={"json": json.dumps({held.get("pref") or "add_stopped_enabled": bool(held.get("stopped_before"))})}, timeout=8)
+            if start:
+                self._start_stop(session, start, True)
+            if forced:
+                session.post(self.config.qbit_url + "/api/v2/torrents/setForceStart", data={"hashes": "|".join(forced), "value": "true"}, timeout=8)
+        except requests.RequestException as exc:
+            raise MediaError("Could not reach qBittorrent: %s" % exc)
+        db.kv_set(self.hub.con(), "media:held", "{}")
+        return {"resumed": len(start)}
 
     def torrent_action(self, torrent_hash, action):
         """Pause, resume or move a download in qBittorrent's queue."""
@@ -1383,6 +1854,233 @@ class Media:
             "watch": (link + "/web/#/details?id=" + item["Id"]) if link else "",
         } for item in items]
 
+    # ------------------------------------------------------------ suggestions
+
+    def _not_for_us(self):
+        """Films someone pressed "Not for us" on (TMDB numbers): never suggested again."""
+        try:
+            return set(json.loads(db.kv_get(self.hub.con(), "media:ideas:no") or "[]"))
+        except ValueError:
+            return set()
+
+    def _not_for_us_shows(self):
+        """Shows someone pressed "Not for us" on (TVDB numbers): never suggested again."""
+        try:
+            return set(json.loads(db.kv_get(self.hub.con(), "media:ideas:no-tv") or "[]"))
+        except ValueError:
+            return set()
+
+    def dismiss_show_idea(self, tvdb_id):
+        db.kv_set(self.hub.con(), "media:ideas:no-tv", json.dumps(sorted(self._not_for_us_shows() | {int(tvdb_id)})))
+
+    def dismiss_idea(self, tmdb_id):
+        gone = self._not_for_us() | {int(tmdb_id)}
+        db.kv_set(self.hub.con(), "media:ideas:no", json.dumps(sorted(gone)))
+        db.kv_set(self.hub.con(), "media:ideas", "")  # worked out again next time
+
+    def film_ideas(self, limit=24):
+        """Films not on the server that people who liked the ones here also liked (TMDB readers' recommendations).
+        The films recommended after the most of the household's films come first, then the best rated and closest to
+        its taste (sharing genres with many of the films here). Each says which films it is recommended after. Kept
+        six hours; each film's list of recommendations is kept a week."""
+        from concurrent.futures import ThreadPoolExecutor
+        if not self.configured("film"):
+            return []
+        con = self.hub.con()
+        try:
+            kept = json.loads(db.kv_get(con, "media:ideas") or "{}")
+        except ValueError:
+            kept = {}
+        if kept.get("at", 0) > _time.time() - 6 * 3600:
+            return kept.get("items", [])[:limit]
+        arr = self.arr("film")
+        owned = _dicts(arr.get("movie"))
+        have, gone = {film.get("tmdbId") for film in owned}, self._not_for_us()
+        after, fresh = {}, {}  # after: TMDB number -> the household's films it is recommended after
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            lists = list(pool.map(lambda film: self._recommended_ids(film, fresh), owned))
+        self._keep_recommended(fresh)
+        for film, numbers in zip(owned, lists):
+            for number in numbers:
+                if number not in have and number not in gone:
+                    after.setdefault(number, []).append(film.get("title") or "")
+        wanted = sorted(after, key=lambda number: -len(after[number]))[:40]
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            found = [film for film in pool.map(self._film_details, wanted) if film]
+        taste = {}
+        for film in owned:
+            for genre in film.get("genres") or []:
+                taste[genre] = taste.get(genre, 0) + 1
+        top = sum(taste.values()) or 1
+
+        def score(film):
+            rating = ((film.get("ratings") or {}).get("tmdb") or {})
+            liked = (rating.get("value") or 0) * min(1, (rating.get("votes") or 0) / 300)  # a 9 from twelve people is not a 9
+            return 5 * len(after[film["tmdbId"]]) + liked + 3 * sum(taste.get(genre, 0) for genre in film.get("genres") or []) / top
+
+        found.sort(key=score, reverse=True)
+        items = []
+        for film in found[:60]:
+            because = after[film["tmdbId"]]
+            items.append(dict(self.summary(dict(film, id=None), "film"), in_library=False,
+                              because="Because you have " + " and ".join(because[:2]) + (" and %d more" % (len(because) - 2) if len(because) > 2 else "")))
+        db.kv_set(con, "media:ideas", json.dumps({"at": _time.time(), "items": items}))
+        return items[:limit]
+
+    def _recommended_ids(self, film, fresh=None):
+        """The TMDB numbers of the films TMDB readers recommend after this one, from Radarr's metadata server (what
+        Radarr itself uses), kept a week. None when looking things up outside is switched off. Asked from several
+        threads at once, a new list goes into fresh for the caller to keep (SQLite takes one writer at a time)."""
+        tmdb_id = film.get("tmdbId")
+        if not tmdb_id or self.hub.config.tag_lookups == "off":
+            return []
+        con = self.hub.con()
+        key = "media:recs:%d" % tmdb_id
+        try:
+            kept = json.loads(db.kv_get(con, key) or "{}")
+        except ValueError:
+            kept = {}
+        if kept.get("at", 0) < _time.time() - 7 * 86400:
+            try:
+                reply = requests.get("https://api.radarr.video/v1/movie/%d" % tmdb_id, timeout=TIMEOUT)
+                found = reply.json() if reply.ok else None
+            except (requests.RequestException, ValueError):
+                found = None
+            if not isinstance(found, dict):
+                return kept.get("ids", [])  # the server is having a bad day: last week's list, or none
+            kept = {"at": _time.time(), "ids": [entry.get("TmdbId") for entry in _dicts(found.get("Recommendations"))
+                                                if isinstance(entry.get("TmdbId"), int)]}
+            if fresh is None:
+                db.kv_set(con, key, json.dumps(kept))
+            else:
+                fresh[key] = kept
+        return kept.get("ids", [])
+
+    def _keep_recommended(self, fresh):
+        con = self.hub.con()
+        for key, kept in fresh.items():
+            con.execute("INSERT INTO kv(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, json.dumps(kept)))
+        con.commit()
+
+    def _film_details(self, tmdb_id):
+        """A film not on the server, as Radarr looks it up: title, year, poster, story, genres, ratings. None if not found."""
+        try:
+            found = self.arr("film").get("movie/lookup/tmdb", tmdbId=tmdb_id)
+        except MediaError:
+            return None
+        return found if isinstance(found, dict) and found.get("title") and found.get("tmdbId") else None
+
+    def more_like(self, kind, arr_id):
+        """For one film or show: what else on the server is like it (Jellyfin's "more like this", from genres, cast
+        and the people who made it, topped up with the ones sharing the most genres), and ones not on the server yet
+        that people who liked it also liked (for a show, only with a TMDB key)."""
+        arr = self.arr(kind)
+        item = arr.get(_item_path(kind, arr_id))
+        here = []
+        if self.config.jellyfin_url and self.config.jellyfin_api_key:
+            try:
+                jellyfin_id = self._jellyfin_match(kind, item)
+                similar = (self.jellyfin("GET", "/Items/%s/Similar" % jellyfin_id, params={"limit": 16, "fields": "ProviderIds"}) or {}).get("Items", []) if jellyfin_id else []
+            except MediaError:
+                similar = []
+            if similar:
+                provider, external = ("Tmdb", "tmdbId") if kind == "film" else ("Tvdb", "tvdbId")
+                mine = {str(entry.get(external)): entry for entry in _dicts(arr.get("movie" if kind == "film" else "series")) if entry.get(external)}
+                for entry in _dicts(similar):
+                    match = mine.get(str((entry.get("ProviderIds") or {}).get(provider) or "-"))
+                    if match and match.get("id") != arr_id:
+                        here.append(self.summary(match, kind))
+        if len(here) < 12:
+            # Jellyfin not set up, or it found few: top up with the films or shows here sharing the most genres.
+            taken = {entry["id"] for entry in here} | {arr_id}
+            here += [self.summary(match, kind) for match in _same_genres(item, arr.get("movie" if kind == "film" else "series"), taken)][:12 - len(here)]
+        elsewhere = self._film_recommendations(item) if kind == "film" else self._show_recommendations(item)
+        return {"here": here[:12], "elsewhere": elsewhere}
+
+    def _film_recommendations(self, film, limit=10):
+        """Films not on the server that TMDB readers recommend after this one."""
+        from concurrent.futures import ThreadPoolExecutor
+        have = {entry.get("tmdbId") for entry in _dicts(self.arr("film").get("movie"))}
+        gone = self._not_for_us()
+        wanted = [number for number in self._recommended_ids(film) if number not in have and number not in gone][:limit]
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            found = [entry for entry in pool.map(self._film_details, wanted) if entry]
+        return [dict(self.summary(dict(entry, id=None), "film"), in_library=False) for entry in found]
+
+    def _tmdb(self, path, **params):
+        """One answer from TMDB with the household's key: a v3 API key goes in the address, a v4 read access token
+        (a long one starting eyJ) in a header. None when it fails."""
+        key = self.config.tmdb_key.strip()
+        headers = {"Accept": "application/json"}
+        if key.startswith("eyJ"):
+            headers["Authorization"] = "Bearer " + key
+        else:
+            params["api_key"] = key
+        try:
+            reply = requests.get("https://api.themoviedb.org/3/" + path, params=params, headers=headers, timeout=TIMEOUT)
+            return reply.json() if reply.ok else None
+        except (requests.RequestException, ValueError):
+            return None
+
+    def _recommended_shows(self, show):
+        """The TVDB numbers of the shows TMDB readers recommend after this one (its "similar" shows when it has no
+        recommendations yet), kept a week. Empty without a TMDB key or when looking things up outside is off."""
+        if not self.config.tmdb_key or self.hub.config.tag_lookups == "off":
+            return []
+        tvdb_id = show.get("tvdbId")
+        if not tvdb_id:
+            return []
+        con = self.hub.con()
+        key = "media:tvrecs:%s" % tvdb_id
+        try:
+            kept = json.loads(db.kv_get(con, key) or "{}")
+        except ValueError:
+            kept = {}
+        if kept.get("at", 0) >= _time.time() - 7 * 86400:
+            return kept.get("ids", [])
+        tmdb_id = show.get("tmdbId")
+        if not tmdb_id:
+            found = self._tmdb("find/%s" % tvdb_id, external_source="tvdb_id")
+            matches = (found or {}).get("tv_results") or []
+            tmdb_id = matches[0].get("id") if matches and isinstance(matches[0], dict) else None
+        if not tmdb_id:
+            return kept.get("ids", [])
+        answer = self._tmdb("tv/%s/recommendations" % tmdb_id)
+        if answer is None:
+            return kept.get("ids", [])  # TMDB is having a bad day, or the key is wrong: last week's list, or none
+        numbers = [entry.get("id") for entry in _dicts(answer.get("results")) if isinstance(entry.get("id"), int)]
+        if not numbers:
+            numbers = [entry.get("id") for entry in _dicts((self._tmdb("tv/%s/similar" % tmdb_id) or {}).get("results"))
+                       if isinstance(entry.get("id"), int)]
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            outside = list(pool.map(lambda number: (self._tmdb("tv/%s/external_ids" % number) or {}).get("tvdb_id"), numbers[:20]))
+        kept = {"at": _time.time(), "ids": [number for number in outside if isinstance(number, int)]}
+        db.kv_set(con, key, json.dumps(kept))
+        return kept["ids"]
+
+    def _show_details(self, tvdb_id):
+        """A show not on the server, as Sonarr looks it up: title, year, poster, story, genres, seasons. None if not found."""
+        try:
+            found = self.arr("show").get("series/lookup", term="tvdb:%s" % tvdb_id)
+        except MediaError:
+            return None
+        show = _dicts(found)[0] if _dicts(found) else None
+        return show if show and show.get("title") and show.get("tvdbId") else None
+
+    def _show_recommendations(self, show, limit=10):
+        """Shows not on the server that TMDB readers recommend after this one (needs a TMDB key)."""
+        numbers = self._recommended_shows(show)
+        if not numbers:
+            return []
+        from concurrent.futures import ThreadPoolExecutor
+        have = {entry.get("tvdbId") for entry in _dicts(self.arr("show").get("series"))}
+        gone = self._not_for_us_shows()
+        wanted = [number for number in numbers if number not in have and number not in gone][:limit]
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            found = [entry for entry in pool.map(self._show_details, wanted) if entry]
+        return [dict(self.summary(dict(entry, id=None), "show"), in_library=False) for entry in found]
+
     def _jellyfin_match(self, kind, item):
         """Jellyfin's id for a film or show, matched by its TMDB or TVDB number, or None."""
         provider, number = ("Tmdb", item.get("tmdbId")) if kind == "film" else ("Tvdb", item.get("tvdbId"))
@@ -1486,6 +2184,8 @@ class Media:
             # kind=kind freezes each lambda's kind; without it all four would see whatever kind the loop ended on
             step(label + " → media folder", lambda kind=kind: self._ensure_root(kind))
             step(label + " → quality (2160p first)", lambda kind=kind: self._ensure_profile(kind))
+            if kind == "show":
+                step("Sonarr → no size cap (season packs)", self._ensure_no_size_cap)
             step(label + " → qBittorrent", lambda kind=kind: self._ensure_client(kind))
             step("Prowlarr → " + label, lambda kind=kind: self._ensure_prowlarr_app(kind))
         if self.config.qbit_url:
@@ -1580,6 +2280,20 @@ class Media:
             return "Updated the Family Hub profile"
         arr("POST", "qualityprofile", json=body)
         return "Made the Family Hub profile: 2160p, then 1080p, then 720p, then the best there is, no remux"
+
+    def _ensure_no_size_cap(self):
+        """Sonarr turns down a download bigger than a set size per episode minute, and works a season pack out wrongly
+        (a 90 GB season of an old show "is larger than maximum allowed"). The household rule is about quality, not
+        size: no upper limit. The lower limits stay, so samples and fakes are still turned down."""
+        arr = self.arr("show")
+        sizes = _dicts(arr.get("qualitydefinition"))
+        capped = [size for size in sizes if size.get("maxSize") is not None]
+        if not capped:
+            return "No size cap already"
+        for size in capped:
+            size["maxSize"] = None
+        arr("PUT", "qualitydefinition/update", json=capped)
+        return "Took the size cap off %d qualities" % len(capped)
 
     def _qbit_address(self):
         address = urlparse(self.config.qbit_url)

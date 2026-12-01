@@ -98,6 +98,7 @@ class Config:
         self.opensubtitles_pass = os.environ.get("OPENSUBTITLES_PASS") or ""
         self.jellyfin_url = (os.environ.get("JELLYFIN_URL") or "").rstrip("/")
         self.jellyfin_api_key = os.environ.get("JELLYFIN_API_KEY") or ""
+        self.tmdb_key = os.environ.get("TMDB_API_KEY") or ""
         self.jellyfin_link = (os.environ.get("JELLYFIN_LINK") or "").rstrip("/")
         self.gluetun_url = (os.environ.get("GLUETUN_URL") or "").rstrip("/")
         self.gluetun_api_key = os.environ.get("GLUETUN_API_KEY") or ""

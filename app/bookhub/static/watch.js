@@ -199,6 +199,11 @@ const Watch = (() => {
     const byTitle = (first, second) => filed(first).localeCompare(filed(second), undefined, { sensitivity: 'base' });
     const newest = [...ready].sort((first, second) => (second.added || '').localeCompare(first.added || '')).slice(0, 12);
     const coming = items.filter((item) => !onServer(item) && (item.monitored || item.downloading));
+    // Suggested: films not on the server yet that people who liked the ones here also liked. Opening one looks it up to ask for.
+    const ideas = el('div');
+    if (appState.media.films) soft(api('GET', '/api/media/ideas'), { items: [] }).then((data) => fill(ideas,
+      row('Suggested for you', 'Not on the server yet', data.items.slice(0, 18).map((film) => card(Object.assign({}, film, { kind: 'film' }),
+        { href: '#/watch/search/' + encodeURIComponent(film.title), note: film.because || [film.year, film.genres.slice(0, 2).join(', ')].filter(Boolean).join(' · ') }))))).catch(() => {});
     const waitingNote = (item) => { const state = mediaState(item); return state ? state.textContent : ''; };
     setMain(topBar(true),
       appState.media.jellyfin ? null : noPlayer(),
@@ -208,6 +213,7 @@ const Watch = (() => {
       row('Films', plural(ready.filter((item) => item.kind === 'film').length, 'film'), ready.filter((item) => item.kind === 'film').sort(byTitle).map((item) => card(item))),
       row('TV shows', plural(ready.filter((item) => item.kind === 'show').length, 'show'), ready.filter((item) => item.kind === 'show').sort(byTitle).map((item) => card(item))),
       row('On the way', 'Asked for, not on the server yet', coming.map((item) => card(item, { note: waitingNote(item) }))),
+      ideas,
       items.length ? null : el('section', { class: 'panel cut' }, head('Nothing here yet'),
         el('p', { text: isAdmin() || canRequestMedia() ? 'Nothing has been asked for yet. Search for a film or show to start.' : 'Nothing is on the server yet. Ask someone who can request films and TV.' }),
         isAdmin() || canRequestMedia() ? el('div', { class: 'row' }, el('a', { class: 'btn pri', href: '#/watch/search', text: 'Search and ask' })) : null));
@@ -261,6 +267,11 @@ const Watch = (() => {
         : el('p', { class: 'small dim', text: 'Episodes can be watched here as each one is downloaded.' }));
       seasons = seasonList(id, where, kept.places, up);
     }
+    const likeThis = el('div');
+    soft(api('GET', '/api/media/more-like/' + kind + '/' + id), { here: [], elsewhere: [] }).then((data) => fill(likeThis,
+      row('More like this', 'On the server', data.here.map((other) => card(other))),
+      row('Not on the server yet', 'Liked by people who liked this', data.elsewhere.map((film) => card(Object.assign({}, film, { kind: 'film' }),
+        { href: '#/watch/search/' + encodeURIComponent(film.title), note: [film.year, film.genres.slice(0, 2).join(', ')].filter(Boolean).join(' · ') }))))).catch(() => {});
     setMain(topBar(), back('#/watch', 'Back to Watch'),
       el('div', { class: 'wtitle', style: '--backdrop:url(/api/media/backdrop/' + kind + '/' + id + ')' },
         el('div', { class: 'cover' + (item.poster ? ' has-img' : '') + titleSize(item.title),
@@ -271,7 +282,7 @@ const Watch = (() => {
           actions,
           item.overview ? el('p', { class: 'synopsis', text: item.overview }) : null,
           el('p', { class: 'small' }, el('a', { href: '#/movies/' + kind + '/' + id, text: 'Downloads, versions and more' }), ' (leaves Watch mode)'))),
-      seasons);
+      seasons, likeThis);
     const first = main().querySelector('.wplay') || main().querySelector('.back');
     if (first) first.focus({ preventScroll: true });
   }
@@ -309,7 +320,7 @@ const Watch = (() => {
 
   // ---------------------------------------------------------------- search and ask
 
-  async function pageSearch() {
+  async function pageSearch(prefill) {
     nameThePage('Search and ask');
     if (!isAdmin() && !canRequestMedia()) {
       setMain(topBar(), back('#/watch', 'Back to Watch'), el('p', { class: 'dim', text: 'This profile can watch but not ask for new films and shows. Ask an admin.' }));
@@ -346,7 +357,7 @@ const Watch = (() => {
           field('Title', box, 'grow'), el('button', { class: 'btn pri', type: 'submit', text: 'Search' })),
         el('p', { class: 'small dim', text: 'What you ask for shows under On the way until it is ready to watch.' }),
         results));
-    box.focus();
+    if (prefill) { box.value = prefill; kind = appState.media.films ? 'film' : kind; drawChips(); search(); } else box.focus();
   }
 
   // ---------------------------------------------------------------- the player
@@ -741,7 +752,7 @@ const Watch = (() => {
     if (leave) leave();
     const parts = location.hash.replace(/^#\/?/, '').split('/');  // watch, then the rest
     const number = (text) => (/^\d{1,9}$/.test(text || '') ? Number(text) : null);
-    if (parts[1] === 'search') return pageSearch();
+    if (parts[1] === 'search') return pageSearch(parts[2] ? decodeURIComponent(parts.slice(2).join('/')) : '');
     if ((parts[1] === 'film' || parts[1] === 'show') && number(parts[2]) !== null) return pageTitle(parts[1], number(parts[2]));
     if (parts[1] === 'play' && parts[2] === 'film' && number(parts[3]) !== null) return pagePlay('film', number(parts[3]), null, null, parts[4] === 'start');
     if (parts[1] === 'play' && parts[2] === 'show' && [parts[3], parts[4], parts[5]].every((part) => number(part) !== null)) {
