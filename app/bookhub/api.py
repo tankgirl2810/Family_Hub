@@ -299,6 +299,7 @@ def state():
                     "place": _home_place(family_hub) if who else None},
         "media": {"films": family_hub.media.configured("film"), "shows": family_hub.media.configured("show"),
                   "jellyfin": bool(family_hub.config.jellyfin_url and family_hub.config.jellyfin_api_key),
+                  "tv_ideas": bool(family_hub.config.tmdb_key),  # TV suggestions need a TMDB key
                   # members only see Downloads once there is a download client to show
                   "downloads": bool(family_hub.config.qbit_url)},
     })
@@ -3596,6 +3597,23 @@ def media_versions_grab(who, job_id):
 def media_ideas(who):
     """Films not on the server the household might like."""
     return media_call(lambda: jsonify({"items": hub().media.film_ideas()}))
+
+
+@bp.get("/media/for-you")
+@profile_only
+def media_for_you(who):
+    """Films or shows not on the server, liked by people who liked the ones downloaded here (no picks) or just the
+    ones picked (picks=3,17,42: their Radarr or Sonarr numbers, up to 50)."""
+    kind = request.args.get("kind", "")
+    if not _kind(kind):
+        return fail("Say films or shows.", 404)
+    raw = request.args.get("picks")
+    picks = None
+    if raw is not None:
+        picks = [int(part) for part in raw.split(",") if part.strip().isdigit()][:50]
+        if not picks:
+            return jsonify({"items": []})
+    return media_call(lambda: jsonify({"items": hub().media.picked_ideas(kind, picks)}))
 
 
 @bp.post("/media/ideas/dismiss")

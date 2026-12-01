@@ -238,6 +238,69 @@ def test_film_ideas_leave_out_films_here_and_ones_turned_down(app, monkeypatch):
     assert ideas[1]["tmdb"] == 20 and ideas[1]["in_library"] is False
 
 
+# ------------------------------------------------------------------ For you: from the whole library, or a few picked
+
+FOR_YOU_FILMS = [{"id": 1, "tmdbId": 10, "title": "Loved", "genres": ["Comedy"], "hasFile": True},
+                 {"id": 2, "tmdbId": 11, "title": "Also loved", "genres": ["Comedy"], "hasFile": True},
+                 {"id": 3, "tmdbId": 12, "title": "Not downloaded", "genres": ["War"], "hasFile": False}]
+FOR_YOU_DETAILS = {20: {"tmdbId": 20, "title": "Funny", "genres": ["Comedy"]}, 30: {"tmdbId": 30, "title": "Grim", "genres": ["War"]},
+                   50: {"tmdbId": 50, "title": "Twice", "genres": ["Comedy"]}}
+FOR_YOU_RECS = {10: [11, 20, 50], 11: [50], 12: [30]}
+
+
+def _for_you(app, monkeypatch):
+    class Radarr:
+        name = "radarr"
+
+        def get(self, path, **params):
+            return FOR_YOU_DETAILS.get(params["tmdbId"]) if path == "movie/lookup/tmdb" else FOR_YOU_FILMS
+
+    m = app.hub.media
+    monkeypatch.setattr(m, "arr", lambda kind: Radarr())
+    monkeypatch.setattr(m, "configured", lambda kind: kind == "film")
+    asked = []
+    monkeypatch.setattr(m, "_recommended_ids", lambda film, fresh=None: asked.append(film["tmdbId"]) or FOR_YOU_RECS[film["tmdbId"]])
+    return m, asked
+
+
+def test_for_you_from_the_whole_library_uses_what_is_downloaded(app, monkeypatch):
+    with app.app_context():
+        m, asked = _for_you(app, monkeypatch)
+        ideas = m.picked_ideas("film")
+        again = m.picked_ideas("film")
+    # only downloaded films are asked after; ones here are left out; the one after both comes first
+    assert [idea["title"] for idea in ideas] == ["Twice", "Funny"]
+    assert ideas[0]["because"] == "Because you have Loved and Also loved" and ideas[0]["because_count"] == 2
+    assert again == ideas and sorted(asked) == [10, 11]  # kept: not worked out twice
+
+
+def test_for_you_from_a_few_picked(app, monkeypatch):
+    with app.app_context():
+        m, asked = _for_you(app, monkeypatch)
+        ideas = m.picked_ideas("film", [3])
+        m.dismiss_idea(30)
+        after = m.picked_ideas("film", [3])
+    assert [idea["title"] for idea in ideas] == ["Grim"] and ideas[0]["because"] == "Because you have Not downloaded"
+    assert after == []  # turned down: not suggested again
+
+
+def test_for_you_shows_need_a_tmdb_key(app):
+    app.hub.config.tmdb_key = ""
+    with app.app_context():
+        assert app.hub.media.picked_ideas("show") == []
+
+
+def test_for_you_over_the_api(app, client, monkeypatch):  # noqa: F811
+    login(client, "You")
+    seen = []
+    monkeypatch.setattr(type(app.hub.media), "picked_ideas", lambda self, kind, picks=None: seen.append((kind, picks)) or [])
+    assert client.get("/api/media/for-you?kind=film").get_json() == {"items": []}
+    client.get("/api/media/for-you?kind=show&picks=4,x,9")
+    assert client.get("/api/media/for-you?kind=book").status_code == 404
+    assert client.get("/api/media/for-you?kind=film&picks=").get_json() == {"items": []}
+    assert seen == [("film", None), ("show", [4, 9])]
+
+
 # ------------------------------------------------------------------ more like this, at the foot of a film's or show's page
 
 def test_more_like_a_show_lists_the_ones_here_sharing_the_most_genres(app, monkeypatch):
