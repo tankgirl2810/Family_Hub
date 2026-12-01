@@ -452,7 +452,7 @@ async function route() {
       mybooks: 'dashboard', devices: 'dashboard', discover: 'discover', tabletop: 'library' }[page];
   if (section === 'admin') tab = { sort: 'sort', tags: 'tags', copies: 'copies', details: 'details', rules: 'details', fix: 'details' }[page]
     || (parts[1] === 'books' ? 'books' : 'hub');
-  if (section === 'movies') tab = parts[1] === 'search' ? 'search' : 'watch';
+  if (section === 'movies') tab = parts[1] === 'search' ? 'search' : parts[1] === 'foryou' ? 'foryou' : 'watch';
   shell(section, tab);
   Tracker.kick();
   // The design's screen-change effect, when moving to a different screen. Its stylesheet keeps it still for reduced motion.
@@ -566,7 +566,7 @@ function mediaState(item) {
 }
 
 function mediaTabs() {
-  return [['watch', 'Watch', '#/movies'], isAdmin() || canRequestMedia() ? ['search', 'Search', '#/movies/search'] : null,
+  return [['watch', 'Watch', '#/movies'], ['foryou', 'For you', '#/movies/foryou'], isAdmin() || canRequestMedia() ? ['search', 'Search', '#/movies/search'] : null,
     seesDownloads() ? ['downloads', 'Downloads', '#/downloads'] : null].filter(Boolean);
 }
 
@@ -574,6 +574,7 @@ async function pageMovies(sub, id) {
   if (sub === 'film' || sub === 'show') return pageMediaItem(sub, Number(id));
   if (sub === 'downloads') { location.replace('#/downloads'); return; }  // where Downloads used to be
   if (sub === 'search') return pageMediaSearch();
+  if (sub === 'foryou') return pageForYou();
   const view = { show: 'all', q: '' };
   const shelf = el('div', { class: 'shelf' });
   const count = el('p', { class: 'small dim', role: 'status' });
@@ -620,6 +621,98 @@ async function pageMovies(sub, id) {
     problems.length ? el('p', { class: 'warn', role: 'status', text: problems.join(' ') }) : null,
     nothing ? null : chips, nothing ? null : count, shelf);
   if (!nothing) draw();
+}
+
+// For you: films and TV not on the server yet, liked by people who liked the ones here. From everything downloaded,
+// or from a few picked by hand ("we loved these three, what next?").
+const forYouPicks = new Set();  // 'film:12', 'show:7': kept while moving between pages
+async function pageForYou() {
+  const kinds = ['film', 'show'].filter((kind) => (kind === 'film' ? appState.media.films : appState.media.shows));
+  if (!kinds.length) {
+    setMain(pageHead('For you', 'Films and TV to try next.'), el('section', { class: 'panel cut' }, head('Not set up yet'),
+      el('p', { text: 'Films and TV are not set up on the server yet.' })));
+    return;
+  }
+  const view = { mode: forYouPicks.size ? 'pick' : 'all', q: '', kind: 'all' };
+  const library = (await Promise.all(kinds.map((kind) => api('GET', '/api/media/library?kind=' + kind).then((data) => data.items)
+    .catch((err) => { if (err instanceof Stale) throw err; return []; })))).flat()
+    .filter((item) => item.downloaded || (item.episodes && item.episodes.have))
+    .sort((left, right) => left.title.localeCompare(right.title));
+  const modes = el('div', { class: 'row gap8', role: 'group', 'aria-label': 'Suggest from' });
+  const picker = el('div', { class: 'stack' });
+  const results = el('div', { class: 'stack' });
+  const keyOf = (item) => item.kind + ':' + item.id;
+
+  function drawModes() {
+    modes.replaceChildren(...[['all', 'Whole library'], ['pick', 'Pick a few']].map(([key, label]) =>
+      el('button', { class: 'chip', type: 'button', 'aria-pressed': String(view.mode === key), text: label, onclick: () => {
+        if (view.mode === key) return;
+        view.mode = key; drawModes(); drawPicker();
+        if (key === 'all') suggest(); else fill(results);
+      } })));
+  }
+
+  const go = el('button', { class: 'btn pri', type: 'button', text: 'Get suggestions', onclick: () => suggest() });
+  const pickedLine = el('p', { class: 'small dim', role: 'status' });
+  const chipBox = el('div', { class: 'row gap8 wrap', role: 'group', 'aria-label': 'Films and shows to suggest from' });
+  const search = el('input', { type: 'search', placeholder: 'Find a title', oninput: debounce((event) => { view.q = event.target.value; drawChips(); }, 150) });
+  const kindChips = el('div', { class: 'row gap8', role: 'group', 'aria-label': 'Show' });
+  function drawChips() {
+    kindChips.replaceChildren(...[['all', 'Both'], ['film', 'Films'], ['show', 'TV shows']].filter(([key]) => key === 'all' || kinds.includes(key)).map(([key, label]) =>
+      el('button', { class: 'chip', type: 'button', 'aria-pressed': String(view.kind === key), text: label, onclick: () => { view.kind = key; drawChips(); } })));
+    const needle = view.q.toLowerCase();
+    const matching = library.filter((item) => (view.kind === 'all' || item.kind === view.kind) && (!needle || item.title.toLowerCase().includes(needle)));
+    // The picked ones first, so they stay in reach; then the rest, up to a screenful.
+    const shown = matching.filter((item) => forYouPicks.has(keyOf(item))).concat(matching.filter((item) => !forYouPicks.has(keyOf(item))).slice(0, 80));
+    chipBox.replaceChildren(...shown.map((item) => el('button', { class: 'chip', type: 'button', 'aria-pressed': String(forYouPicks.has(keyOf(item))),
+      title: [item.year, KIND_WORD[item.kind]].filter(Boolean).join(' · '),
+      onclick: () => { forYouPicks.has(keyOf(item)) ? forYouPicks.delete(keyOf(item)) : forYouPicks.add(keyOf(item)); drawChips(); } },
+      el('span', { class: 'src', text: item.kind === 'film' ? 'FILM' : 'TV' }), item.title)));
+    const more = matching.length - shown.length;
+    pickedLine.textContent = (forYouPicks.size ? plural(forYouPicks.size, 'title') + ' picked.' : 'Pick the ones you liked.')
+      + (more > 0 ? ' ' + more + ' more not shown: search to find them.' : '') + (!matching.length ? ' Nothing matches.' : '');
+    go.disabled = !forYouPicks.size;
+    go.title = forYouPicks.size ? '' : 'Pick at least one title';
+  }
+  function drawPicker() {
+    if (view.mode !== 'pick') { fill(picker); return; }
+    if (!library.length) { fill(picker, el('p', { class: 'dim', text: 'Nothing downloaded yet to pick from.' })); return; }
+    drawChips();
+    fill(picker, el('section', { class: 'panel cut' },
+      head('Pick the ones you liked', el('button', { class: 'btn sm', type: 'button', text: 'Clear', onclick: () => { forYouPicks.clear(); drawChips(); } })),
+      el('div', { class: 'row between end gap8' }, field('Find a title', search), kindChips),
+      chipBox, pickedLine, el('div', { class: 'row' }, go)));
+  }
+
+  let asked = 0;
+  function suggest() {
+    const mine = ++asked, gen = routeGen;
+    const picks = { film: [], show: [] };
+    forYouPicks.forEach((key) => { const [kind, id] = key.split(':'); picks[kind].push(id); });
+    const wanted = view.mode === 'all' ? kinds : kinds.filter((kind) => picks[kind].length);
+    const from = view.mode === 'all' ? 'everything downloaded' : 'the ' + plural(forYouPicks.size, 'title') + ' picked';
+    const sections = wanted.map((kind) => {
+      const box = el('div', { class: 'stack' }, el('p', { class: 'small dim', role: 'status', text: 'Finding ' + (kind === 'film' ? 'films' : 'TV shows') + '… the first time can take a little while.' }));
+      if (kind === 'show' && !appState.media.tv_ideas) {
+        fill(box, el('p', { class: 'small dim' }, 'TV suggestions need a TMDB key. ',
+          isAdmin() ? ['Add one under ', el('a', { href: '#/admin', text: 'Admin' }), ', Hub, Connections.'] : 'Ask an admin to add one.'));
+      } else {
+        api('GET', '/api/media/for-you?kind=' + kind + (view.mode === 'pick' ? '&picks=' + picks[kind].join(',') : '')).then((data) => {
+          if (mine !== asked || gen !== routeGen) return;
+          fill(box, data.items.length ? el('div', { class: 'reel' }, data.items.map((item) => ideaCard(item)))
+            : el('p', { class: 'small dim', text: 'Nothing new to suggest from ' + from + '.' }));
+        }).catch((err) => { if (!(err instanceof Stale) && mine === asked) fill(box, el('p', { class: 'small warn', text: err.message })); });
+      }
+      return el('section', { class: 'panel cut' }, head(kind === 'film' ? 'Films' : 'TV shows', el('span', { class: 'small dim', text: 'Not on the server yet · from ' + from })), box);
+    });
+    fill(results, sections);
+    if (view.mode === 'pick') results.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  drawModes(); drawPicker();
+  setMain(pageHead('For you', 'Films and TV not on the server yet, liked by people who liked the ones you have. From your whole library, or from a few you pick.'),
+    modes, picker, results);
+  if (view.mode === 'all') suggest();
 }
 
 // The live story of one film or show: which indexers were asked, what was picked, the download, the filing.

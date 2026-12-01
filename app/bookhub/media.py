@@ -20,6 +20,7 @@ import requests
 from . import db
 
 TIMEOUT = 15
+SHOWS_AT_ONCE = 60  # "For you" across the whole library asks after at most this many of the newest shows
 # Asking every indexer for releases is a live search and often takes a minute or more.
 SEARCH_TIMEOUT = 150
 FILMS_ROOT, TV_ROOT = "/data/media/movies", "/data/media/tv"
@@ -1872,11 +1873,13 @@ class Media:
 
     def dismiss_show_idea(self, tvdb_id):
         db.kv_set(self.hub.con(), "media:ideas:no-tv", json.dumps(sorted(self._not_for_us_shows() | {int(tvdb_id)})))
+        db.kv_set(self.hub.con(), "media:foryou:show", "")
 
     def dismiss_idea(self, tmdb_id):
         gone = self._not_for_us() | {int(tmdb_id)}
         db.kv_set(self.hub.con(), "media:ideas:no", json.dumps(sorted(gone)))
         db.kv_set(self.hub.con(), "media:ideas", "")  # worked out again next time
+        db.kv_set(self.hub.con(), "media:foryou:film", "")
 
     def film_ideas(self, limit=24):
         """Films not on the server that people who liked the ones here also liked (TMDB readers' recommendations).
@@ -1925,6 +1928,74 @@ class Media:
             items.append(dict(self.summary(dict(film, id=None), "film"), in_library=False,
                               because="Because you have " + " and ".join(because[:2]) + (" and %d more" % (len(because) - 2) if len(because) > 2 else "")))
         db.kv_set(con, "media:ideas", json.dumps({"at": _time.time(), "items": items}))
+        return items[:limit]
+
+    def picked_ideas(self, kind, picks=None, limit=30):
+        """Films or shows not on the server that people who liked the household's ones also liked: after every one
+        downloaded (picks None) or after just the ones picked (their Radarr or Sonarr numbers). The ones recommended
+        after the most of them come first, then the best rated and closest to their genres. Each says which ones it
+        is recommended after. A whole-library list is kept six hours; each title's own list a week. Shows need a TMDB
+        key, and for the whole library only the newest SHOWS_AT_ONCE shows are asked after (TMDB is asked about 20
+        times for each show the first time)."""
+        from concurrent.futures import ThreadPoolExecutor
+        film = kind == "film"
+        if not self.configured(kind) or (not film and not self.config.tmdb_key):
+            return []
+        con = self.hub.con()
+        cache = "media:foryou:" + kind
+        if picks is None:
+            try:
+                kept = json.loads(db.kv_get(con, cache) or "{}")
+            except ValueError:
+                kept = {}
+            if kept.get("at", 0) > _time.time() - 6 * 3600:
+                return kept.get("items", [])[:limit]
+        number = (lambda item: item.get("tmdbId")) if film else (lambda item: item.get("tvdbId"))  # noqa: E731
+        owned = _dicts(self.arr(kind).get("movie" if film else "series"))
+        if picks is None:
+            source = [item for item in owned if (item.get("hasFile") if film else (item.get("statistics") or {}).get("episodeFileCount"))]
+            if not film:
+                source = sorted(source, key=lambda item: item.get("added") or "", reverse=True)[:SHOWS_AT_ONCE]
+        else:
+            chosen = set(picks)
+            source = [item for item in owned if item.get("id") in chosen]
+        if not source:
+            return []
+        have = {number(item) for item in owned}
+        gone = self._not_for_us() if film else self._not_for_us_shows()
+        recommended = self._recommended_ids if film else self._recommended_shows
+        fresh = {}
+        with ThreadPoolExecutor(max_workers=8 if film else 4) as pool:
+            lists = list(pool.map(lambda item: recommended(item, fresh), source))
+        self._keep_recommended(fresh)
+        after = {}  # a number not on the server -> the titles here it is recommended after
+        for item, numbers in zip(source, lists):
+            for found in numbers or []:
+                if found not in have and found not in gone and item.get("title") not in after.get(found, []):
+                    after.setdefault(found, []).append(item.get("title") or "")
+        wanted = sorted(after, key=lambda found: -len(after[found]))[:40]
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            found = [entry for entry in pool.map(self._film_details if film else self._show_details, wanted) if entry]
+        taste = {}
+        for item in source:
+            for genre in item.get("genres") or []:
+                taste[genre] = taste.get(genre, 0) + 1
+        top = sum(taste.values()) or 1
+
+        def score(entry):
+            rating = (entry.get("ratings") or {})
+            rating = (rating.get("tmdb") or {}) if film else rating
+            liked = (rating.get("value") or 0) * min(1, (rating.get("votes") or 0) / 300)  # a 9 from twelve people is not a 9
+            return 5 * len(after.get(number(entry), [])) + liked + 3 * sum(taste.get(genre, 0) for genre in entry.get("genres") or []) / top
+
+        found.sort(key=score, reverse=True)
+        items = []
+        for entry in found:
+            because = after.get(number(entry)) or []
+            items.append(dict(self.summary(dict(entry, id=None), kind), in_library=False, because_count=len(because),
+                              because="Because you have " + " and ".join(because[:2]) + (" and %d more" % (len(because) - 2) if len(because) > 2 else "")))
+        if picks is None:
+            db.kv_set(con, cache, json.dumps({"at": _time.time(), "items": items}))
         return items[:limit]
 
     def _recommended_ids(self, film, fresh=None):
@@ -2022,7 +2093,7 @@ class Media:
         except (requests.RequestException, ValueError):
             return None
 
-    def _recommended_shows(self, show):
+    def _recommended_shows(self, show, fresh=None):
         """The TVDB numbers of the shows TMDB readers recommend after this one (its "similar" shows when it has no
         recommendations yet), kept a week. Empty without a TMDB key or when looking things up outside is off."""
         if not self.config.tmdb_key or self.hub.config.tag_lookups == "off":
@@ -2056,7 +2127,10 @@ class Media:
         with ThreadPoolExecutor(max_workers=5) as pool:
             outside = list(pool.map(lambda number: (self._tmdb("tv/%s/external_ids" % number) or {}).get("tvdb_id"), numbers[:20]))
         kept = {"at": _time.time(), "ids": [number for number in outside if isinstance(number, int)]}
-        db.kv_set(con, key, json.dumps(kept))
+        if fresh is None:
+            db.kv_set(con, key, json.dumps(kept))
+        else:
+            fresh[key] = kept  # asked from several threads at once: the caller keeps it (SQLite takes one writer at a time)
         return kept["ids"]
 
     def _show_details(self, tvdb_id):
