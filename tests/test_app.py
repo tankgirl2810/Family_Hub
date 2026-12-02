@@ -2275,8 +2275,8 @@ def test_connect_everything_wires_the_services_once(client, media_servers):
     assert client_fields["host"] == "gluetun" and client_fields["port"] == 8080
     profile = radarr["qualityprofile"][-1]
     allowed = [i.get("name") or i["quality"]["name"] for i in profile["items"] if i["allowed"]]
-    # SD as a last resort; no remux, disc images or cam copies
-    assert allowed == ["SDTV", "DVD", "HDTV-720p", "HDTV-1080p", "Bluray-1080p", "Bluray-2160p", "WEB 2160p"]
+    # 1080p and up only; no remux, disc images or cam copies
+    assert allowed == ["HDTV-1080p", "Bluray-1080p", "Bluray-2160p", "WEB 2160p"]
     assert profile["cutoff"] == 1001 and profile["upgradeAllowed"]
     assert media_servers.categories == {"movies": "/data/torrents/movies", "tv": "/data/torrents/tv", "books": "/downloads"}
     prefs = media_servers.prefs  # finished downloads are checked, then stopped: no sharing

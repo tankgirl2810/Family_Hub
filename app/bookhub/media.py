@@ -28,8 +28,8 @@ TORRENTS = {"movies": "/data/torrents/movies", "tv": "/data/torrents/tv"}
 PROFILE_NAME = "Family Hub"
 # Quality names left out of the household profile: too large to keep, or not a playable file.
 SKIP_QUALITIES = ("remux", "br-disk", "raw-hd", "dvd-r", "unknown", "workprint", "cam", "telesync", "telecine", "dvdscr", "regional", "tba")
-# Standard definition is allowed as a last resort, so a film with no HD release still arrives and is upgraded later.
-RESOLUTIONS = (480, 576, 720, 1080, 2160)
+# 2160p first, 1080p when that is all there is (swapped for 2160p later). Never 720p or lower.
+RESOLUTIONS = (1080, 2160)
 # Subtitle sources that need no account. OpenSubtitles.com is added when a sign-in is saved.
 FREE_SUBTITLE_SOURCES = ["podnapisi", "yifysubtitles", "embeddedsubtitles", "tvsubtitles"]
 KINDS = {"film": "radarr", "show": "sonarr"}
@@ -1388,6 +1388,8 @@ class Media:
             asked[_plain(row[0])] = row[1]
         from . import bookswap
         parked, given_up = self.parked(), bookswap.given_up(self.hub)
+        from . import mediaswap
+        quiet = mediaswap.watched(self.hub)
         listed = []
         for torrent in found:
             torrent_hash = torrent.get("hash") or ""
@@ -1414,6 +1416,9 @@ class Media:
                 "eta": torrent.get("eta") if 0 < (torrent.get("eta") or 0) < 8640000 else None,
                 "seeds": torrent.get("num_seeds") or 0, "position": torrent.get("priority") if (torrent.get("priority") or 0) > 0 else None,
                 # Waiting for seed: when it was last checked, and when the next check is.
+                # A film or TV download nobody is sharing: when another version is looked for.
+                "swap_at": (quiet[torrent_hash]["since"] + mediaswap.SWAP_AFTER
+                            if not done and torrent_hash in quiet and not quiet[torrent_hash].get("left") else None),
                 "waiting_seed": bool(waiting), "checked": waiting and waiting.get("checked"),
                 "next_check": waiting and not waiting.get("checking") and waiting.get("checked", 0) + CHECK_EVERY_MINUTES * 60,
             })
@@ -1451,8 +1456,8 @@ class Media:
         return reply
 
     def park_stalled(self, now=None):
-        """Run every minute by the background jobs. Books and graphic novels only: films and TV are left to Radarr
-        and Sonarr, which give up on a stuck download and look for another copy themselves. A book download nobody
+        """Run every minute by the background jobs. Books and graphic novels only: films and TV have mediaswap
+        (back of the line after two hours, another version after six). A book download nobody
         has shared for STALL_MINUTES goes to the back of the line and is paused, so it does not hold up the rest. Every CHECK_EVERY_MINUTES it is started
         for CHECK_FOR_MINUTES to look for someone sharing it: if it finds someone it carries on from the back of
         the line, otherwise it is paused again. Pressing Continue on one takes it out of this."""
@@ -2333,7 +2338,7 @@ class Media:
             qualities = quality_of(item)
             name = item.get("name") or (qualities[0]["name"] if qualities else "")
             return bool(qualities) and not skipped(name) and all(
-                (quality.get("resolution") in RESOLUTIONS or quality["name"] == "DVD") and not skipped(quality["name"])
+                quality.get("resolution") in RESOLUTIONS and not skipped(quality["name"])
                 for quality in qualities)
 
         best = None
@@ -2353,7 +2358,7 @@ class Media:
             arr("PUT", "qualityprofile/%d" % existing["id"], json=dict(body, id=existing["id"]))
             return "Updated the Family Hub profile"
         arr("POST", "qualityprofile", json=body)
-        return "Made the Family Hub profile: 2160p, then 1080p, then 720p, then the best there is, no remux"
+        return "Made the Family Hub profile: 2160p, then 1080p, never lower, no remux"
 
     def _ensure_no_size_cap(self):
         """Sonarr turns down a download bigger than a set size per episode minute, and works a season pack out wrongly
