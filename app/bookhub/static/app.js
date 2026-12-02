@@ -1773,6 +1773,8 @@ function torrentRow(torrent, listing, reload) {
     !torrent.done ? torrent.seeds + (torrent.seeds === 1 ? ' person' : ' people') + ' sharing' : '', torrent.position ? 'number ' + torrent.position + ' in line' : '',
     torrent.waiting_seed && torrent.checked ? 'last checked ' + Math.max(0, -mins(torrent.checked)) + ' min ago' : '',
     torrent.waiting_seed && torrent.next_check ? 'next check in ' + mins(torrent.next_check) + ' min' : '',
+    torrent.swap_at ? (mins(torrent.swap_at) >= 90 ? 'another version is looked for in about ' + Math.round(mins(torrent.swap_at) / 60) + ' hours if nobody shares it'
+      : 'another version is looked for in ' + Math.max(1, mins(torrent.swap_at)) + ' min if nobody shares it') : '',
     torrent.requested_by ? 'requested by ' + torrent.requested_by : ''];
   return el('div', { class: 'line torrent', style: 'display:block' },
     el('div', { class: 'row between gap8' },
@@ -1883,7 +1885,7 @@ function mediaCard(reload) {
   return el('section', { class: 'panel cut' }, head('Films and TV', el('span', { class: 'small dim', text: 'Radarr, Sonarr, Bazarr, Jellyfin and the VPN' })),
     body,
     el('p', { class: 'small dim',
-        text: 'Connect everything links Radarr and Sonarr to Prowlarr and qBittorrent, gives them their folders and the household quality (2160p first, then 1080p, then 720p, then the best there is, never remux), sets up English subtitles in Bazarr, and adds the libraries to a Jellyfin started from this project. Anything already in place is left alone, so it is safe to press again.' }),
+        text: 'Connect everything links Radarr and Sonarr to Prowlarr and qBittorrent, gives them their folders and the household quality (2160p first, then 1080p, never lower, never remux), sets up English subtitles in Bazarr, and adds the libraries to a Jellyfin started from this project. Anything already in place is left alone, so it is safe to press again.' }),
     el('div', { class: 'row' }, go), results);
 }
 

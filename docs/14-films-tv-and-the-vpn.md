@@ -126,11 +126,14 @@ Connect everything (below) gives Radarr and Sonarr a quality profile called
 **Family Hub**:
 
 - 2160p (4K) first, from Blu-ray or web releases;
-- then 1080p, then 720p, when there is no 4K;
-- if there is nothing in HD at all, the best there is (DVD or 480p), so an
-  old or rare film still arrives;
-- once something lower is on the server, it keeps looking and swaps in a
-  better release when one appears, up to 2160p;
+- then 1080p, when there is no 4K;
+- never 720p or lower: a film that only exists in lower quality does not
+  arrive (search for it and pick a version by hand if you want it anyway);
+- once a 1080p copy is on the server, it keeps looking and swaps in a
+  2160p release when one appears;
+- a download nobody is sharing goes to the back of the line after two
+  hours; after six, that release is blocklisted and another version is
+  looked for;
 - never "remux" copies (50 to 80 GB a film), disc images, or cinema
   camera recordings.
 
