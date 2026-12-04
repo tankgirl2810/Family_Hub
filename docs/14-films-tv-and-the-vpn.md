@@ -50,9 +50,10 @@ out for a big screen, with a full-screen switch: see
   this up) and the rest wait in line; a download nobody is sharing doesn't
   hold up the line.
 - When a download reaches 100%, qBittorrent checks it once more and then
-  stops it, so it doesn't keep uploading. The files stay in place, and Radarr,
-  Sonarr or the book intake files them as usual. It shows as **Done**.
-  Pressing **Continue** on a finished download doesn't make it start sharing again.
+  shares it so other people can download it too: for one hour if nobody takes
+  anything, for three hours at most if people do. Then it stops. The files
+  stay in place, and Radarr, Sonarr or the book intake files them as usual,
+  without waiting for the sharing to end. It shows as **Done · sharing**, then **Done**.
 - A small card in the bottom-right corner follows the films, shows and books you
   asked for or opened, on every page, and says when each is ready. If the
   browser tab is in the background, its title changes too. Press ✕ to stop
