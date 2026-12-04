@@ -2279,8 +2279,11 @@ def test_connect_everything_wires_the_services_once(client, media_servers):
     assert allowed == ["HDTV-1080p", "Bluray-1080p", "Bluray-2160p", "WEB 2160p"]
     assert profile["cutoff"] == 1001 and profile["upgradeAllowed"]
     assert media_servers.categories == {"movies": "/data/torrents/movies", "tv": "/data/torrents/tv", "books": "/downloads"}
-    prefs = media_servers.prefs  # finished downloads are checked, then stopped: no sharing
-    assert prefs["recheck_completed_torrents"] and prefs["max_ratio"] == 0 and prefs["max_seeding_time"] == 0 and prefs["max_ratio_act"] == 0
+    prefs = media_servers.prefs  # finished downloads are checked, shared for a while, then stopped
+    assert prefs["recheck_completed_torrents"] and prefs["max_ratio_act"] == 0 and prefs["max_ratio_enabled"] is False
+    # a finished download is shared for an hour when nobody takes it, three hours at most, then stopped
+    assert prefs["max_seeding_time_enabled"] and prefs["max_seeding_time"] == 180
+    assert prefs["max_inactive_seeding_time_enabled"] and prefs["max_inactive_seeding_time"] == 60
     assert by_step["Prowlarr → qBittorrent (books)"]["ok"]  # books from Discover are sent through Prowlarr
     book_client = {f["name"]: f.get("value") for f in media_servers.prowlarr_clients[0]["fields"]}
     assert book_client["category"] == "books" and book_client["host"] == "gluetun"

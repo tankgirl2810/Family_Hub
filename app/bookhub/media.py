@@ -39,10 +39,13 @@ KINDS = {"film": "radarr", "show": "sonarr"}
 # qBittorrent's queue, so downloads can be put in order: three download at once, slow ones do not hold up the rest.
 QUEUE_PREFS = {"queueing_enabled": True, "max_active_downloads": 3, "max_active_uploads": -1,
                "max_active_torrents": -1, "dont_count_slow_torrents": True}
-# A finished download is checked once more, then stopped: no sharing afterwards. The files stay where they are
-# for Radarr, Sonarr and the book intake to file.
-FINISHED_PREFS = {"recheck_completed_torrents": True, "max_ratio_enabled": True, "max_ratio": 0,
-                  "max_seeding_time_enabled": True, "max_seeding_time": 0, "max_ratio_act": 0}
+# A finished download is checked once more, then shared so other people can get it too: for SHARE_QUIET_MINUTES
+# when nobody takes anything, for SHARE_MINUTES at most when people do. Then it is stopped. The files stay where
+# they are for Radarr, Sonarr and the book intake to file.
+SHARE_QUIET_MINUTES, SHARE_MINUTES = 60, 180
+FINISHED_PREFS = {"recheck_completed_torrents": True, "max_ratio_enabled": False, "max_ratio_act": 0,
+                  "max_seeding_time_enabled": True, "max_seeding_time": SHARE_MINUTES,
+                  "max_inactive_seeding_time_enabled": True, "max_inactive_seeding_time": SHARE_QUIET_MINUTES}
 # qBittorrent's states in plain words, for the Downloads page.
 TORRENT_WORDS = {
     "downloading": "Downloading", "forcedDL": "Downloading", "metaDL": "Getting its details", "forcedMetaDL": "Getting its details",
