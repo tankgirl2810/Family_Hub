@@ -31,7 +31,10 @@ SKIP_QUALITIES = ("remux", "br-disk", "raw-hd", "dvd-r", "unknown", "workprint",
 # 2160p first, 1080p when that is all there is (swapped for 2160p later). Never 720p or lower.
 RESOLUTIONS = (1080, 2160)
 # Subtitle sources that need no account. OpenSubtitles.com is added when a sign-in is saved.
-FREE_SUBTITLE_SOURCES = ["podnapisi", "yifysubtitles", "embeddedsubtitles", "tvsubtitles"]
+# Subtitle sources that need no account. Several, because any one of them is often down or refusing: gestdown and
+# tvsubtitles for TV, yifysubtitles for films, subf2m and supersubtitles for both, and the ones inside the video file.
+FREE_SUBTITLE_SOURCES = ["embeddedsubtitles", "gestdown", "subf2m", "supersubtitles", "podnapisi", "yifysubtitles", "tvsubtitles"]
+SUBTITLE_BROWSER = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"  # subf2m wants a browser's name
 KINDS = {"film": "radarr", "show": "sonarr"}
 # qBittorrent's queue, so downloads can be put in order: three download at once, slow ones do not hold up the rest.
 QUEUE_PREFS = {"queueing_enabled": True, "max_active_downloads": 3, "max_active_uploads": -1,
@@ -2484,6 +2487,9 @@ class Media:
             form += [("settings-opensubtitlescom-username", self.config.opensubtitles_user),
                      ("settings-opensubtitlescom-password", self.config.opensubtitles_pass)]
         form += [("settings-general-enabled_providers", source) for source in sources]
+        # Adaptive searching asks less and less often about a file it found nothing for: with sources that come and
+        # go, a subtitle that turns up later would wait weeks. Every missing subtitle is asked for each round instead.
+        form += [("settings-subf2m-user_agent", SUBTITLE_BROWSER), ("settings-general-adaptive_searching", "false")]
         self.bazarr("POST", "system/settings", data=form)
         return "Languages: %s · sources: %s" % (", ".join(langs), ", ".join(sources))
 
