@@ -36,6 +36,7 @@ RESOLUTIONS = (1080, 2160)
 FREE_SUBTITLE_SOURCES = ["embeddedsubtitles", "gestdown", "subf2m", "supersubtitles", "podnapisi", "yifysubtitles", "tvsubtitles"]
 SUBTITLE_BROWSER = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"  # subf2m wants a browser's name
 KINDS = {"film": "radarr", "show": "sonarr"}
+KEYFRAMES_EVERY = 3600 * 10_000_000  # Jellyfin counts in ten-millionths of a second: once an hour
 # qBittorrent's queue, so downloads can be put in order: three download at once, slow ones do not hold up the rest.
 QUEUE_PREFS = {"queueing_enabled": True, "max_active_downloads": 3, "max_active_uploads": -1,
                "max_active_torrents": -1, "dont_count_slow_torrents": True}
@@ -2508,4 +2509,20 @@ class Media:
             self.jellyfin("POST", "/Library/VirtualFolders", params={"name": name, "collectionType": kind, "paths": path, "refreshLibrary": "true"},
                           json={"LibraryOptions": {}})
             made.append(name)
-        return "Added the %s libraries" % " and ".join(made) if made else "Libraries already there"
+        return ("Added the %s libraries" % " and ".join(made) if made else "Libraries already there") + self._ensure_keyframes()
+
+    def _ensure_keyframes(self):
+        """Have Jellyfin note where every video's pieces really begin, every hour. A file whose own index it cannot
+        read is otherwise cut into pieces by guesswork when it is converted for a browser, and then the picture
+        runs seconds away from the subtitles. Jellyfin has the job, but runs it only when it is given a time."""
+        try:
+            job = next((task for task in self.jellyfin("GET", "/ScheduledTasks") or [] if task.get("Key") == "KeyframeExtraction"), None)
+            if not job:
+                return ""
+            if not job.get("Triggers"):
+                self.jellyfin("POST", "/ScheduledTasks/%s/Triggers" % job["Id"], json=[{"Type": "IntervalTrigger", "IntervalTicks": KEYFRAMES_EVERY}])
+            if job.get("State") == "Idle":
+                self.jellyfin("POST", "/ScheduledTasks/Running/%s" % job["Id"])
+        except MediaError:
+            return " · subtitle timing could not be set up"
+        return " · subtitle timing is checked every hour"

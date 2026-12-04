@@ -309,6 +309,12 @@ day): enter it under **Admin → Hub → Connections → Subtitles (Bazarr)** an
 press Connect everything again. Other languages go in the same place as
 short codes separated by commas (`en, fr`).
 
+**Subtitles out of time with the picture.** A few video files have an index
+Jellyfin cannot read. When such a file is converted for a browser, the picture
+drifts seconds away from the subtitles. **Connect everything** has Jellyfin
+measure every file once an hour (its *Keyframe Extractor* task) so this
+doesn't happen; a file added in the last hour may be off until the next run.
+
 ## On the home server
 
 Use the Jellyfin and Prowlarr you already have:
