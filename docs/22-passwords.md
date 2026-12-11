@@ -309,7 +309,7 @@ Copies to a second disk**.
 **2. A dated copy by script**, for a disk or machine the nightly copy does not reach:
 
 ```bash
-scripts/backup-vault.sh /path/to/another/disk/vault-backups
+bash scripts/backup-vault.sh /path/to/another/disk/vault-backups
 ```
 
 It asks the vault for a consistent copy of its database, packs it with the attached files and
@@ -317,7 +317,7 @@ sign-in keys into `vault-<date>.tar.gz`, and keeps the newest 30. To run it ever
 add a line with `crontab -e` (use the project folder's real path):
 
 ```
-0 3 * * * /path/to/Family_Hub/scripts/backup-vault.sh /path/to/another/disk/vault-backups
+0 3 * * * bash /path/to/Family_Hub/scripts/backup-vault.sh /path/to/another/disk/vault-backups
 ```
 
 **3. Your own export, now and then.** In the web vault: **Tools → Export vault**, format **.json
