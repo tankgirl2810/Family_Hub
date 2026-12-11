@@ -116,6 +116,10 @@ def notes(hub, env, host="<server address>"):
         "  Jellyfin:            %s" % (env.get("JELLYFIN_LINK") or at(ports["jellyfin"])),
         "  Jellyfin's own accounts are kept in its settings (stack/jellyfin-config) and came with the setup file.",
         "",
+        "PASSWORDS (Vaultwarden)",
+        "  Address:             %s" % setting("VAULT_LINK"),
+        "  The vault itself is NOT in this setup file. It is in the nightly copy (stack/vaultwarden); guide 22.",
+        "",
         "VPN (torrents only ever use it)",
         "  Provider:            %s, %s" % (setting("VPN_PROVIDER"), setting("VPN_TYPE")),
         "  Countries:           %s" % setting("VPN_COUNTRIES", "any"),
@@ -156,7 +160,9 @@ def build(hub, passphrase, out_dir=None, host="<server address>"):
     target = out_dir / ("family-hub-setup-%s.zip" % date.today().isoformat())
     sources = [("stack/bookhub", Path(config.data_dir))]
     if config.stack_dir and Path(config.stack_dir).is_dir():
-        sources += [("stack/" + name, Path(config.stack_dir) / name) for name in secondcopy.SETTINGS if (Path(config.stack_dir) / name).is_dir()]
+        sources += [("stack/" + name, Path(config.stack_dir) / name) for name in secondcopy.SETTINGS
+                    # the password vault stays out: a setup file is handed to other people
+                    if name != secondcopy.VAULT and (Path(config.stack_dir) / name).is_dir()]
     try:
         _pack(hub, target, passphrase, env, sources, host)
     except BaseException:

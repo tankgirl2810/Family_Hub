@@ -2491,6 +2491,57 @@ def test_admin_links_to_each_program(client, monkeypatch):
     assert client.get("/api/admin/services").status_code == 403
 
 
+def test_passwords_link_is_for_admins_and_full_members(client, monkeypatch):
+    import requests
+    def fake_get(url, **kw):  # every program's page answers; the vault's own "are you alive" check does not
+        if url.endswith("/alive"):
+            raise requests.ConnectionError("not running")
+        return None
+    monkeypatch.setattr(requests, "get", fake_get)
+    login(client, "You")
+    assert client.get("/api/state").get_json()["vault"] == ""  # not set up yet
+    vault = {x["id"]: x for x in client.get("/api/admin/services").get_json()["services"]}["vaultwarden"]
+    assert vault["https_only"] is True and vault["link"] == "" and vault["port"] == 8222
+    r = client.post("/api/admin/connections", json={"values": {"vault_link": "https://server.example.ts.net/"}})
+    assert r.status_code == 200
+    assert client.get("/api/state").get_json()["vault"] == "https://server.example.ts.net"
+    vault = {x["id"]: x for x in client.get("/api/admin/services").get_json()["services"]}["vaultwarden"]
+    assert vault["link"] == "https://server.example.ts.net" and vault["running"] is True
+    test = lambda values: client.post("/api/admin/connections/test", json={"group": "vault", "values": values}).get_json()  # noqa: E731
+    assert "not running" in test({})["message"]
+    assert "https://" in test({"vault_link": "http://192.168.1.20:8222"})["message"]
+    login(client, "Partner")
+    assert client.get("/api/state").get_json()["vault"] == "https://server.example.ts.net"
+    login(client, "Nan")  # restricted: no vault
+    assert client.get("/api/state").get_json()["vault"] == ""
+    client.post("/api/logout")
+    assert client.get("/api/state").get_json()["vault"] == ""
+    client.post("/api/login", json={"guest": True})
+    assert client.get("/api/state").get_json()["vault"] == ""
+
+
+def test_the_vault_is_copied_at_night_but_left_out_of_the_setup_file(tmp_path):
+    import sqlite3
+    from bookhub import setupfile
+    vault = tmp_path / "stack" / "vaultwarden"
+    (vault / "icon_cache").mkdir(parents=True)
+    (vault / "icon_cache" / "example.com.png").write_bytes(b"x")
+    (vault / "rsa_key.pem").write_text("key")
+    con = sqlite3.connect(vault / "db.sqlite3")
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("CREATE TABLE ciphers (name TEXT)")
+    con.execute("INSERT INTO ciphers VALUES ('bank')")
+    con.commit()  # left open, as the running vault leaves it: the row is still in the -wal file
+    tally, copy = secondcopy.Tally(), tmp_path / "copy"
+    secondcopy.snapshot(vault, copy, tally)
+    con.close()
+    assert not tally.errors and (copy / "rsa_key.pem").read_text() == "key" and not (copy / "icon_cache").exists()
+    there = sqlite3.connect(copy / "db.sqlite3")
+    assert there.execute("SELECT name FROM ciphers").fetchall() == [("bank",)]  # whole, not half a database
+    there.close()
+    assert secondcopy.VAULT in secondcopy.SETTINGS and "vaultwarden" in setupfile.__dict__["secondcopy"].SETTINGS
+
+
 def test_book_downloads_work_like_films(app, client, media_servers):
     from bookhub import db as bdb
     login(client, "You")

@@ -228,6 +228,9 @@ const isAdmin = () => appState.me && appState.me.role === 'admin';
 // they cannot do anything about.
 const seesFilms = () => !!appState.me && !isGuest() && (isAdmin() || !!(appState.media.films || appState.media.shows || appState.media.jellyfin));
 const seesDownloads = () => !!appState.me && !isGuest() && (isAdmin() || ((!!appState.media.downloads || !!appState.series) && !!(appState.me.can_request || appState.me.can_request_media)));
+// Passwords is the household's vault (guide 22). Admins always see it (that is where it gets set up); full members once
+// it has an address. The server leaves the address out for guests and restricted profiles.
+const seesVault = () => !!appState.me && !isGuest() && (isAdmin() || !!appState.vault);
 const canSort = () => appState.me && !appState.me.guest && (appState.me.role === 'admin' || appState.me.can_tag);
 // Add a book to someone's "My books" or take it off, then say what happened. profile is for admins acting for someone else.
 async function setShelf(bookId, on, profile) {
@@ -257,6 +260,7 @@ const SECTIONS = [
   ['books', 'Books', '#/library', 'M4 4h7a2 2 0 0 1 1 1 2 2 0 0 1 1-1h7v15h-7a2 2 0 0 0-1 1 2 2 0 0 0-1-1H4zM12 5v15'],
   ['downloads', 'Downloads', '#/downloads', 'M12 4v11M7 10l5 5 5-5M5 20h14'],
   ['watchlist', 'Watchlist', '#/watchlist', 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6'],
+  ['passwords', 'Passwords', '#/passwords', 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3M12 14.5v2.5'],
   ['photos', 'Photos', '#/photos', 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M16 7.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 1 0 0-3'],
   ['files', 'Files', '#/files', 'M3 6h7l2 2h9v11H3z'],
   ['admin', 'Admin', '#/admin', 'M4 7h10M18 7h2M4 12h3M11 12h9M4 17h12M14 5h4v4h-4zM7 10h4v4H7zM16 15h4v4h-4z'],
@@ -271,7 +275,7 @@ function starMark() {
   return svg;
 }
 // Which section each page belongs to, and the tabs along the top of that section.
-const PAGE_SECTION = { home: 'home', movies: 'movies', watch: 'movies', downloads: 'downloads', photos: 'photos', files: 'files', admin: 'admin',
+const PAGE_SECTION = { home: 'home', movies: 'movies', watch: 'movies', downloads: 'downloads', passwords: 'passwords', photos: 'photos', files: 'files', admin: 'admin',
     sort: 'admin', tags: 'admin', copies: 'admin', details: 'admin', rules: 'admin', fix: 'admin', watchlist: 'watchlist' };
 function sectionTabs(section) {
   if (section === 'books') {
@@ -289,7 +293,7 @@ function sectionTabs(section) {
 const GUIDES = 'https://github.com/tankgirl2810/Family_Hub/blob/master/docs/';
 const guide = (file, words) => el('a', { href: GUIDES + file, target: '_blank', rel: 'noopener', text: words });
 const SECTION_LOGO = { home: 'Home', movies: 'Films and TV', downloads: 'Downloads', watchlist: 'Watchlist', books: 'Books',
-    photos: 'Photos', files: 'Files', admin: 'Admin', profiles: 'Family Hub' };
+    passwords: 'Passwords', photos: 'Photos', files: 'Files', admin: 'Admin', profiles: 'Family Hub' };
 
 // Put the household's chosen colour scheme and accent in place, if the page is not showing them already.
 function applyLook(look) {
@@ -380,7 +384,7 @@ function shell(section, tab) {
   const sectionLink = ([key, label, href, iconPath]) => el('a', { href, 'aria-current': section === key ? 'page' : null, onclick: closeMore },
     sectionIcon(iconPath), el('span', { class: 'long', text: label }), el('span', { class: 'short', text: SHORT[key] || label }));
   const sections = SECTIONS.filter(([key]) => (key !== 'admin' || isAdmin()) && (key !== 'movies' || seesFilms())
-    && (key !== 'downloads' || seesDownloads()) && (key !== 'watchlist' || !isGuest()));
+    && (key !== 'downloads' || seesDownloads()) && (key !== 'watchlist' || !isGuest()) && (key !== 'passwords' || seesVault()));
   fill(document.getElementById('side'),
     el('div', { class: 'hub glow' }, starMark(), 'Family Hub'),
     el('nav', { 'aria-label': 'Family Hub sections' }, sections.filter(([key]) => PHONE_BAR.includes(key)).map(sectionLink),
@@ -463,7 +467,7 @@ async function route() {
   if (moved) window.scrollTo(0, 0);
   setMain(el('p', { class: 'small dim', role: 'status', text: 'Loading…' }));
   if (moved) focusWanted = null;  // a new screen: the link pressed on the last one is not looked for on this one
-  const pages = { home: pageHome, movies: pageMovies, watch: pageWatch, downloads: pageDownloads, shelf: pageShelf, photos: pageSoon, files: pageSoon, profiles: pageProfiles, library: pageLibrary, book: pageBook,
+  const pages = { home: pageHome, movies: pageMovies, watch: pageWatch, downloads: pageDownloads, shelf: pageShelf, passwords: pagePasswords, photos: pageSoon, files: pageSoon, profiles: pageProfiles, library: pageLibrary, book: pageBook,
     dashboard: pageDashboard, admin: parts[1] === 'books' ? pageBooksAdmin : pageHubAdmin, sort: pageSort, tags: pageTags, copies: pageCopies, details: pageDetails, rules: pageRules, fix: pageFix, watchlist: pageWatchlist,
     discover: pageDiscover, devices: pageDevices, series: pageSeries, read: pageRead, mybooks: pageMyBooks, tabletop: pageTabletop };
   const gen = routeGen;
@@ -2021,6 +2025,37 @@ function pageSoon() {
   setMain(pageHead(what[0], what[1]),
     el('section', { class: 'panel cut soon' }, head('Coming soon'),
       el('p', { text: 'This room of the house is not built yet, so there is nothing here to set up or change.' })));
+}
+
+// The household's password vault (Vaultwarden, guide 22). Family Hub only points the way: the vault has its own
+// accounts and master passwords, and Family Hub never sees inside it.
+function pagePasswords() {
+  const link = seesVault() ? appState.vault : '';
+  const intro = 'One vault for the household: logins, cards and notes. Each person has their own account, and what you share sits in one shared collection.';
+  if (!link) {
+    setMain(pageHead('Passwords', intro),
+      el('section', { class: 'panel cut soon' }, head('Not set up yet'),
+        el('p', {}, isAdmin() ? 'The vault has no address yet. ' : 'An admin has not set the vault up yet. ',
+          guide('22-passwords.md', 'Guide 22'), ' has the steps: start the vault on the server, give it its https address through Tailscale, then save that address under Admin, Hub, Connections, Passwords.')));
+    return;
+  }
+  const copy = el('button', { class: 'btn sm', type: 'button', text: 'Copy the address', onclick: async () => {
+    try { await navigator.clipboard.writeText(link); toast('Copied. Paste it into the Bitwarden app as the server address.'); }
+    catch (err) { toast('Could not copy. Press and hold the address to copy it.'); }
+  } });
+  setMain(pageHead('Passwords', intro),
+    el('section', { class: 'panel cut' }, head('The vault', el('a', { class: 'btn sm pri', href: link, target: '_blank', rel: 'noopener', text: 'Open the vault' })),
+      el('p', { class: 'small dim', text: 'It opens in a new tab and asks for your own vault email and master password, not your Family Hub passcode. Tailscale has to be switched on, at home as well as away.' }),
+      el('div', { class: 'row between gap8' }, el('strong', { style: 'overflow-wrap:anywhere', text: link }), copy)),
+    el('section', { class: 'panel cut' }, head('On your devices'),
+      el('p', { class: 'small dim', text: 'Day to day you use the Bitwarden app or browser add-on, which fills passwords in for you. Set each one up once:' }),
+      el('ol', { class: 'kd-steps small' },
+        el('li', { text: 'Switch Tailscale on, on that device.' }),
+        el('li', { text: 'Firefox or Chrome: add the Bitwarden add-on. iPad, iPhone or Android: install the Bitwarden app.' }),
+        el('li', { text: 'Before signing in, choose Self-hosted (under "Logging in on" or "Accessing") and paste the address above as the server address.' }),
+        el('li', { text: 'Sign in with your vault email and master password.' })),
+      el('p', { class: 'small dim' }, 'Passwords already on a device keep working with Tailscale off; it is only needed to fetch changes and save new ones. ',
+        guide('22-passwords.md', 'Guide 22'), ' has every step, for each device.')));
 }
 
 // ----------------------------------------------------------------- setup
@@ -4255,7 +4290,8 @@ function servicesCard() {
       el('div', { class: 'stack', style: 'gap:2px;min-width:0' }, el('strong', { text: service.name }), el('span', { class: 'small dim', text: service.what })),
       el('div', { class: 'row gap10' },
         el('span', { class: 'small ' + (service.running ? 'ok' : 'dim'), text: service.running ? 'Running' : 'Not running' }),
-        service.running ? el('a', { class: 'btn sm', href, target: '_blank', rel: 'noopener', 'aria-label': 'Open ' + service.name + ' in a new tab', text: 'Open' }) : null));
+        service.running && service.https_only && !service.link ? el('span', { class: 'small dim', text: 'No address saved yet' })
+          : service.running ? el('a', { class: 'btn sm', href, target: '_blank', rel: 'noopener', 'aria-label': 'Open ' + service.name + ' in a new tab', text: 'Open' }) : null));
   }))).catch((err) => { if (!(err instanceof Stale)) fill(list, el('p', { class: 'small bad', text: err.message })); });
   return el('section', { class: 'panel cut' }, head('Manage the programs', el('span', { class: 'small dim', text: 'Each opens its own page in a new tab' })),
     el('p', { class: 'small dim',

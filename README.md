@@ -43,6 +43,7 @@ own small database and backed up to a plain file every day.
 | Devices | Each person lists their Kindles and reading apps and keeps a "My books" list; reading apps fetch it from a private catalogue, a Kindle is sent books by email, and admins can do it for someone else |
 | Sync | Reading position from Readest or KOReader arrives automatically; Kindle reading can be pulled from Hardcover |
 | Goodreads | Each person can link their Goodreads profile: read and currently-reading shelves and ratings come in, and books the family has only on Kindle are listed, anonymously, with a button to find the EPUB |
+| Passwords | The household's own password vault (Vaultwarden, used through the Bitwarden apps): an account each, a shared space for joint logins and cards, reached over Tailscale and never put on the internet. Optional. Guide 22 |
 | Backup | Daily export of all book data (tags, ratings, history) to JSON; import to restore or move |
 
 ## Quick start
@@ -90,6 +91,8 @@ both, and how two people can work on the code together.
 18. [Comics in Paperback](docs/18-comics-in-paperback.md)
 19. [Books that put their own details right](docs/19-identifying-books.md)
 20. [Watch mode: films and TV on the big screen](docs/20-watch-mode.md)
+21. [The AI helper](docs/21-ai-helper.md)
+22. [Passwords: the household's vault](docs/22-passwords.md)
 
 ## How the pieces fit
 
@@ -113,6 +116,7 @@ Being upfront, because this decides how much checking you should do:
 | Library, tags, tag search, ratings, stats, recommendations | Tested against the demo library |
 | Copies of the same book shown as one | Tested, and run on a real library of 445 entries (84 books were in it more than once) |
 | Removing spare copies | Tested end to end against a real library manager working on a copy of that library: 47 sets removed or merged with no problems. **Not yet run on the live library**; that waits for the library manager's sign-in |
+| Password vault (Vaultwarden) | The Docker set-up is checked and the Passwords page and nightly copy have automated tests. **Not yet started on a real server**: the vault itself, Tailscale's https address and the apps on each device are untried |
 | Nightly copy to a second disk | Tested on the real stack against a scratch folder: 3 GB copied, the databases in the copy open cleanly, a second run copies only what changed |
 | Dashboard "My books" tab | Tested |
 | Changing covers | Tested, including real covers fetched from Open Library |
