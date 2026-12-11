@@ -27,9 +27,14 @@ START_HOUR = 2  # the copy runs once a day, at the first chance after this hour
 # Settings folders looked for inside the stack folder. Ones that do not exist are skipped.
 SETTINGS = ["cwa-config", "suwayomi", "komga-config", "prowlarr-config", "qbittorrent-config",
             "radarr-config", "sonarr-config", "bazarr-config", "gluetun", "jellyfin-config"]
+# The password vault (docs/22). Copied every night with the settings, but kept out of the setup file (setupfile.py).
+VAULT = "vaultwarden"
+SETTINGS.append(VAULT)
+# Endings of the SQLite files the programs keep (the vault's is db.sqlite3).
+DATABASE_ENDS = (".db", ".sqlite3")
 # Folders inside those that are caches, logs or programs: big, and rebuilt without loss.
 SKIP_DIRS = {"processed_books", "thumbnails", "cache", ".cache", "webUI", "bin", "logs", "log_archive", "downloads", "local",
-             "converted", "MediaCover", "ipc-socket", "lucene", "tmp",
+             "converted", "MediaCover", "ipc-socket", "lucene", "tmp", "icon_cache",
              "series-files", "chapter-files"}  # joined series books and chapter files: gigabytes, made again from the library
 SKIP_ENDS = (".tmp", ".lock", ".pid", "-journal")
 _running = threading.Lock()
@@ -87,7 +92,7 @@ def _copy_database(src, dest):
 def _copy_file(src, dest, tally):
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
-    if src.suffix == ".db" and _is_sqlite(src):
+    if src.suffix in DATABASE_ENDS and _is_sqlite(src):
         _copy_database(src, part)
     else:
         shutil.copy2(src, part)
@@ -122,7 +127,7 @@ def _unchanged(path, target):
     here, there = path.stat(), target.stat()
     same_time = int(there.st_mtime) == int(here.st_mtime)
     # a database copy is made with SQLite's backup, so its size can differ even when nothing changed
-    return same_time if path.suffix == ".db" else same_time and there.st_size == here.st_size
+    return same_time if path.suffix in DATABASE_ENDS else same_time and there.st_size == here.st_size
 
 
 def mirror(src, dest, attic, tally):

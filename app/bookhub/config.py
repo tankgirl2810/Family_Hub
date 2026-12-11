@@ -100,6 +100,8 @@ class Config:
         self.jellyfin_api_key = os.environ.get("JELLYFIN_API_KEY") or ""
         self.tmdb_key = os.environ.get("TMDB_API_KEY") or ""
         self.jellyfin_link = (os.environ.get("JELLYFIN_LINK") or "").rstrip("/")
+        # The password vault (Vaultwarden, docs/22): the https address people open it with. Family Hub only links to it.
+        self.vault_link = (os.environ.get("VAULT_LINK") or "").rstrip("/")
         self.gluetun_url = (os.environ.get("GLUETUN_URL") or "").rstrip("/")
         self.gluetun_api_key = os.environ.get("GLUETUN_API_KEY") or ""
         self.vpn_provider = os.environ.get("VPN_PROVIDER") or ""
@@ -120,7 +122,8 @@ class Config:
         self.service_ports = {name: _int(var, default) for name, var, default in (
             ("cwa", "CWA_PORT", 8083), ("prowlarr", "PROWLARR_PORT", 9696), ("qbittorrent", "QBITTORRENT_PORT", 8080),
             ("radarr", "RADARR_PORT", 7878), ("sonarr", "SONARR_PORT", 8989), ("bazarr", "BAZARR_PORT", 6767),
-            ("jellyfin", "JELLYFIN_PORT", 8096), ("suwayomi", "SUWAYOMI_PORT", 4567), ("komga", "KOMGA_PORT", 25600))}
+            ("jellyfin", "JELLYFIN_PORT", 8096), ("suwayomi", "SUWAYOMI_PORT", 4567), ("komga", "KOMGA_PORT", 25600),
+            ("vaultwarden", "VAULT_PORT", 8222))}
 
         self.background_jobs = _bool("BACKGROUND_JOBS", True)
         # how many daily book-data files to keep; today's is always one of them

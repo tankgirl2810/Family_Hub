@@ -271,6 +271,11 @@ def public_profile(profile, full=False, blocked=None, allowed=None):
     return data
 
 
+def _sees_vault(who):
+    """Passwords is for the people who run the household: admins and full members, not guests or restricted profiles."""
+    return bool(who) and who != "guest" and (who["role"] == "admin" or bool(who["can_request"]))
+
+
 # ----------------------------------------------------------------- state
 
 @bp.get("/state")
@@ -289,6 +294,8 @@ def state():
         "discover_configured": family_hub.config.discover_configured,
         "library_available": family_hub.library.available,
         "cwa_url": family_hub.config.cwa_url,
+        # The password vault's address, for admins and full members (docs/22). Empty until it is set up.
+        "vault": family_hub.config.vault_link if _sees_vault(who) else "",
         "can_convert": bool(shutil.which("ebook-convert")),
         "kinds": kinds.KINDS,
         "device_kinds": devices.KINDS,
@@ -2388,6 +2395,7 @@ SERVICES = [
     ("cwa", "Calibre-Web", "The Calibre library (Calibre-Web Automated)", "http://calibre-web-automated:8083"),
     ("suwayomi", "Suwayomi", "Manga by chapter", "http://suwayomi:4567"),
     ("komga", "Komga", "Comics and manga reader", "http://komga:25600"),
+    ("vaultwarden", "Vaultwarden", "Passwords, cards and secure notes", "http://vaultwarden:8080"),
 ]
 
 
@@ -2400,7 +2408,8 @@ def admin_services(who):
     config = hub().config
     inside = {"radarr": config.radarr_url, "sonarr": config.sonarr_url, "prowlarr": config.prowlarr_url, "qbittorrent": config.qbit_url,
               "bazarr": config.bazarr_url, "jellyfin": config.jellyfin_url, "cwa": config.cwa_api_url}
-    links = {"jellyfin": config.jellyfin_link, "cwa": config.cwa_url}
+    links = {"jellyfin": config.jellyfin_link, "cwa": config.cwa_url, "vaultwarden": config.vault_link}
+    https_only = {"vaultwarden"}  # no page at "this address and its port": only its own https address works
 
     def check(service):
         service_id, name, what, default = service
@@ -2411,7 +2420,7 @@ def admin_services(who):
         except http.RequestException:
             running = False
         return {"id": service_id, "name": name, "what": what, "port": config.service_ports[service_id],
-                "link": links.get(service_id, ""), "running": running}
+                "link": links.get(service_id, ""), "running": running, "https_only": service_id in https_only}
 
     with ThreadPoolExecutor(max_workers=len(SERVICES)) as pool:
         return jsonify({"services": list(pool.map(check, SERVICES))})

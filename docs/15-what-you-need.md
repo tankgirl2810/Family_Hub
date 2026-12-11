@@ -217,6 +217,7 @@ These are the book side and the look of Home, each in its own guide:
 | Series server sign-in (manga) | Connections → Series by chapter | 13 |
 | A folder on a second disk (nightly copy) | `.env`: `BACKUP_PATH`, then Connections → Nightly copy | 6 |
 | Home town and your own visuals repository | Connections → Visuals on Home | 16 |
+| The password vault's https address, from Tailscale | `.env`: `VAULT_LINK` and `VAULT_SIGNUPS`, or Connections → Passwords for the address | 22 |
 
 ## Checklist
 

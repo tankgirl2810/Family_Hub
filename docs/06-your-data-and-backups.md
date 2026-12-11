@@ -19,6 +19,7 @@
 | Series by chapter: the chapters, what is followed, what is read | The series server, in `stack/series` and `stack/suwayomi` | Not in the backup file. Copy both folders; see [guide 13](13-manga-and-series-by-chapter.md) |
 | Connection settings (Prowlarr key, mail password) | Family Hub | Not in the backup file, never shown again once saved |
 | Profiles and passcodes | Family Hub | Passcodes are stored scrambled, never as text |
+| The password vault: logins, cards, notes | Vaultwarden, in `stack/vaultwarden` | Not in the backup file or the setup file. In the nightly copy, and `scripts/backup-vault.sh` makes dated copies; see [guide 22](22-passwords.md) |
 
 "Family Hub" means the single file `stack/bookhub/bookhub.db`.
 
@@ -79,7 +80,7 @@ you name a folder.
 
 | What | How it is copied |
 |---|---|
-| Family Hub's data, and the settings of the library manager, the series server, Komga, Prowlarr and qBittorrent | A complete dated copy every night, in `settings/2026-10-11` and so on. None is ever removed. They are a few MB each |
+| Family Hub's data, and the settings of the library manager, the series server, Komga, Prowlarr and qBittorrent, and the password vault | A complete dated copy every night, in `settings/2026-10-11` and so on. None is ever removed. They are a few MB each |
 | The book library and the manga chapters | A mirror: only new and changed files are copied. A file that changed or was removed at the source is moved to `removed/2026-10-11` on the copy first, so it is still there |
 
 Family Hub never deletes anything on the second disk. Caches and logs are left

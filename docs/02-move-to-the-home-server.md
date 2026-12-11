@@ -144,12 +144,14 @@ has the rest, including the VPN.
 ## Managing the programs behind it
 
 **Admin → Hub → Manage the programs** lists Radarr, Sonarr, Prowlarr,
-qBittorrent, Bazarr, Jellyfin, the library manager, Suwayomi and Komga,
-says which are running, and has an **Open** button for each one's own page.
+qBittorrent, Bazarr, Jellyfin, the library manager, Suwayomi, Komga and
+the password vault, says which are running, and has an **Open** button for each one's own page.
 The links use the address you opened Family Hub with and each program's
 port (the `*_PORT` values in `.env`), so they work from any computer or
 phone on the home network. From outside the house you need a VPN into home,
 such as Tailscale; none of these pages are on the internet by themselves.
+The password vault is the exception: it only ever opens at its own `https`
+address through Tailscale, at home too ([guide 22](22-passwords.md)).
 
 ## Adding it to your home dashboard
 

@@ -8,6 +8,7 @@
 #                                             ...plus films, TV and subtitles (Radarr, Sonarr, Bazarr)
 #   docker compose --profile watch up -d      ...plus Jellyfin, for trying things on a PC
 #   docker compose --profile series up -d     ...plus manga and manhwa by chapter (Suwayomi)
+#   docker compose --profile passwords up -d  ...plus the household's password vault (Vaultwarden)
 #
 # Everything that matters is stored under STACK_DIR (default ./stack), so
 # moving to another machine means copying this folder. See docs/.
@@ -66,6 +67,8 @@ services:
       - JELLYFIN_URL=${JELLYFIN_URL:-}
       - JELLYFIN_API_KEY=${JELLYFIN_API_KEY:-}
       - JELLYFIN_LINK=${JELLYFIN_LINK:-}
+      # The password vault's https address, for the Passwords page and its Open button (docs/22).
+      - VAULT_LINK=${VAULT_LINK:-}
       # The published ports below, so Admin can link to each program's own page.
       - CWA_PORT=${CWA_PORT:-8083}
       - PROWLARR_PORT=${PROWLARR_PORT:-9696}
@@ -76,6 +79,7 @@ services:
       - JELLYFIN_PORT=${JELLYFIN_PORT:-8096}
       - SUWAYOMI_PORT=${SUWAYOMI_PORT:-4567}
       - KOMGA_PORT=${KOMGA_PORT:-25600}
+      - VAULT_PORT=${VAULT_PORT:-8222}
       # Komga, the comic server Paperback reads from (docs/18). Family Hub keeps the graphic novels laid out for it.
       - KOMGA_URL=${KOMGA_URL:-}
       - KOMGA_USER=${KOMGA_USER:-}
@@ -389,4 +393,32 @@ services:
       - ${STACK_DIR:-./stack}/komga-comics:/comics:ro
     ports:
       - "${KOMGA_PORT:-25600}:25600"
+    restart: unless-stopped
+
+  # The household's password vault: logins, cards and secure notes, an account for each person and a shared
+  # collection (Vaultwarden, which the Bitwarden apps and browser add-ons sign in to). See docs/22.
+  # Its port is published on this machine only (127.0.0.1). The apps insist on https, which Tailscale puts in
+  # front of it (tailscale serve), so the vault is never on the home network or the internet in plain http.
+  vaultwarden:
+    image: vaultwarden/server:1.37.5
+    container_name: vaultwarden
+    profiles: ["passwords"]
+    # The same owner as the rest of the stack, so the nightly copy can read every file. Make the folder
+    # first (mkdir stack/vaultwarden), or Docker makes it as root and the vault cannot write to it.
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      - TZ=${TZ:-Etc/UTC}
+      # The https address everyone opens it with. Sign-in keys are tied to it, so set it before making accounts.
+      - DOMAIN=${VAULT_LINK:-http://localhost:8222}
+      - ROCKET_PORT=8080
+      # true only while the two of you make your accounts, then false (docs/22).
+      - SIGNUPS_ALLOWED=${VAULT_SIGNUPS:-false}
+      - INVITATIONS_ALLOWED=true
+      - SHOW_PASSWORD_HINT=false
+      # Tailscale passes the caller's address on in this header.
+      - IP_HEADER=X-Forwarded-For
+    volumes:
+      - ${STACK_DIR:-./stack}/vaultwarden:/data
+    ports:
+      - "127.0.0.1:${VAULT_PORT:-8222}:8080"
     restart: unless-stopped

@@ -86,6 +86,12 @@ GROUPS = [
      "Make the key in Jellyfin: Dashboard, API Keys, +.",
      [("jellyfin_url", "Jellyfin address (for Family Hub)", "url"), ("jellyfin_link", "Jellyfin address (in a browser)", "url"),
       ("jellyfin_api_key", "API key", "secret")]),
+    ("vault", "Passwords (the household's vault)",
+     "The https address of the password vault, as Tailscale gives it (guide 22): https://server-name.your-tailnet.ts.net. "
+     "It is what the Passwords page opens and what everyone types into the Bitwarden app. Family Hub only links to the "
+     "vault and never sees inside it. After changing it, also run the start command again on the server "
+     "(docker compose --profile passwords up -d), because the vault itself reads the address when it starts.",
+     [("vault_link", "Vault address (https)", "url")]),
     ("visuals", "Visuals on Home",
      "The animated pictures at the top of Home. Family Hub ships with a set; to add your own, keep them in a public "
      "GitHub repository (the visuals README says how) and give its name here as your-name/repository-name. It is "
@@ -125,7 +131,7 @@ ENV_NAMES = {
     "bazarr_url": "BAZARR_URL", "bazarr_api_key": "BAZARR_API_KEY", "subtitle_langs": "SUBTITLE_LANGUAGES",
     "opensubtitles_user": "OPENSUBTITLES_USER", "opensubtitles_pass": "OPENSUBTITLES_PASS",
     "jellyfin_url": "JELLYFIN_URL", "jellyfin_link": "JELLYFIN_LINK", "jellyfin_api_key": "JELLYFIN_API_KEY",
-    "tmdb_key": "TMDB_API_KEY",
+    "tmdb_key": "TMDB_API_KEY", "vault_link": "VAULT_LINK",
     "gluetun_url": "GLUETUN_URL", "gluetun_api_key": "GLUETUN_API_KEY", "second_copy": "SECOND_COPY",
     "services_user": "SERVICES_USER", "services_pass": "SERVICES_PASSWORD",
     "visuals_repo": "VISUALS_REPO", "visuals_branch": "VISUALS_BRANCH",
@@ -375,6 +381,17 @@ def test(hub, group, values):
         if not (trial.services_user and trial.services_pass):
             return {"ok": False, "message": "Enter both the user name and the password."}
         return {"ok": True, "message": "Save, then press Connect everything (Admin, Hub, Films and TV) to set this sign-in on each program."}
+    if group == "vault":
+        if not trial.vault_link:
+            return {"ok": False, "message": "Enter the vault's https address (guide 22, part 1)."}
+        if not trial.vault_link.startswith("https://"):
+            return {"ok": False, "message": "The address has to start with https://. The Bitwarden apps refuse anything else."}
+        import requests
+        try:
+            requests.get("http://vaultwarden:8080/alive", timeout=5).raise_for_status()
+        except requests.RequestException:
+            return {"ok": False, "message": "The vault is not running. Start it with: docker compose --profile passwords up -d"}
+        return {"ok": True, "message": "The vault is running. To check the address itself, open it on a device with Tailscale switched on."}
     if group == "copy":
         from . import secondcopy
         return secondcopy.test(trial)
