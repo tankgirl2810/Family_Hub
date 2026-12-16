@@ -58,7 +58,7 @@ ADVENTURE_RE = re.compile(
     r"adventure path|\bap\b|\bpart [0-9ivx]+\b|\bmodule\b|one[- ]shot|\bscenario|\bbount(y|ies)\b|\bddal|\bddex|"
     r"curse ?of ?strahd|tomb ?of ?annihilation|out ?of ?the ?abyss|hoard ?of ?the ?dragon ?queen|rise ?of ?tiamat|"
     r"princes ?of ?the ?apocalypse|lost ?mine ?of ?phandelver|storm ?king'?s ?thunder|"
-    r"adventurers league|\bquest\b|\bs\d\d-\d\d\b|starter adventure|\badventures?\b(?! gear)|"
+    r"adventurers league|\bquest\b|\bs\d\d[- ]\d\d\b|starter adventure|\badventures?\b(?! gear)|"
     # last: module codes, "D1 - Crown of the Kobold King", but not an edition up front ("H5 - Corebook")
     r"\bchronicle\b|by night\b|^(?![vhwm](5|20)\b)[a-z]{1,2}\d{1,2} ?[-–:] ", re.I)
 # Folder names that say what everything in them is for
@@ -184,14 +184,19 @@ def split_origin(origin):
     return "/".join(parts[:-1]), last.stem, ""
 
 
+# Paizo's product codes: "PZO90163", "PZOPFB0008", and "PZO9000-28" with its part number
+PZO_CODE = r"pzo ?\w+(?:-\d+\w*(?![\w-]))?"
+
+
 def clean_title(name):
     """A file name as a person would write the title: "PF 2E - Bounty #08 The Tireless Path {PZOPFB0008}.pdf"
     becomes "Bounty #08 The Tireless Path"."""
-    name = re.sub(r"\.(pdf|epub|cb[zr7]|mobi|azw3?|zip|rar|7z)$", "", name or "", flags=re.I)
+    name = re.sub(r"(\s*\.(pdf|epub|cb[zr7]|mobi|azw3?|zip|rar|7z))+\s*$", "", name or "", flags=re.I)  # even doubled: "Grave.pdf .pdf"
     name = re.sub(r"\{[^}]*\}|\[[^\]]*\]|\((scanned|digital|\d{5,})[^)]*\)", " ", name, flags=re.I)
+    name = re.sub(r"-?\(ZF-[\d-]+\)(-\d+)?", " ", name)  # a map shop's order number: "BlackGeode-(ZF-0900-97476-1-002)-0"
     # release prefixes: "PF 2E - ", "PF2 ", "PZO90163 ", "WW2822 - ", "VtM - ", "V5 - ", "DnD "
-    name = re.sub(r"^\s*((pf|sf) ?[12]e?|pzo ?\w+|ww ?\d+|vtm|v5|v20|dnd|d&d|ad&d|5e)\b\s*[-–:]?\s*", "", name, flags=re.I)
-    name = re.sub(r"^\s*((pf|sf) ?[12]e?|pzo ?\w+|ww ?\d+|vtm)\b\s*[-–:]?\s*", "", name, flags=re.I)  # "PZO90163 Pathfinder 2E - "
+    name = re.sub(r"^\s*((pf|sf) ?[12]e?|%s|ww ?\d+|vtm|v5|v20|dnd|d&d|ad&d|5e|pf(?=\s+s\d\d[- ]\d\d))\b\s*[-–:]?\s*" % PZO_CODE, "", name, flags=re.I)
+    name = re.sub(r"^\s*((pf|sf) ?[12]e?|%s|ww ?\d+|vtm)\b\s*[-–:]?\s*" % PZO_CODE, "", name, flags=re.I)  # "PZO90163 Pathfinder 2E - "
     name = re.sub(r"^\s*pathfinder ?2e?\s*[-–:]\s*", "", name, flags=re.I)
     name = re.sub(r"[_]+|(?<=[a-z])\.(?=[A-Z])", " ", name)
     name = re.sub(r"\s*[-–]\s*$|^\s*[-–]\s*", "", re.sub(r"\s{2,}", " ", name)).strip()
@@ -202,9 +207,11 @@ SERIES_PATTERNS = [
     # fanzines: "Wayfinder #06", "Wayfinder 18 - Tian Xia"
     re.compile(r"^(?P<series>wayfinder)\s*#?\s*(?P<index>\d{1,3})\b\s*[-–:]?\s*(?P<title>.*)$", re.I),
     # "DDAL04-07 The Innocent (5e)", "S02-11 The Pathfinder Trials"
-    re.compile(r"^(?P<series>ddal|ddex|s|scenario ?#?)(?P<season>\d\d?)-(?P<index>\d\d?)\s*(?P<title>.+?)(?:\s*\(5e\))?$", re.I),
+    # and with the dash after the number, or none between season and number: "S07-15 - The Deepmarket Deception", "S06 22 - Out of Anarchy"
+    re.compile(r"^(?P<series>ddal|ddex|s|scenario ?#?)(?P<season>\d\d?)(?:-|(?<=\d\d) )(?P<index>\d\d?)\b\s*[-–:]?\s*(?P<title>.*?)(?:\s*\(5e\))?$", re.I),
     # "Age of Ashes 5 - Against the Scarlet Triad", "Extinction Curse AP - Part 4 of 6 - Siege of the Dinosaurs"
-    re.compile(r"^(?P<series>[A-Z][A-Za-z' ]+?)(?: AP)?\s*[-–,:]?\s*(?:part|book|vol\.?|volume)?\s*(?P<index>\d{1,2})(?: of \d+)?\s*[-–:]\s*(?P<title>.+)$", re.I),
+    # not a module code ("TC1 - Into the Haunted Forest") nor a number inside a word ("Thornkeep Dungeons 2-Pack")
+    re.compile(r"^(?P<series>[A-Z][A-Za-z' ]+?)(?: AP)?\s*[-–,:]?\s*(?:part|book|vol\.?|volume)?\s*(?<![A-Za-z])(?P<index>\d{1,2})(?: of \d+)?(?:\s+[-–]|\s*:)\s*(?P<title>.+)$", re.I),
     # "Kingmaker, part 4: Blood for Blood"
     re.compile(r"^(?P<series>[A-Z][\w' ]+?),? part (?P<index>\d{1,2}|[ivx]+)\s*[-–:]\s*(?P<title>.+)$", re.I),
     # "Bounty #08 The Tireless Path"
@@ -268,10 +275,10 @@ def _folder_series(folder_parts, game=""):
         if not FOLDER_ROLES[2][1].match(above.strip()):
             continue
         part = re.sub(r"^\s*(pf|pzo)\s*\d+(-\d+)?\s*[-–:]?\s*", "", part, flags=re.I).strip()
-        season = re.match(r"^season ?(\d+)$", part, re.I)
+        season = re.match(r"^season ?(\d+)\b", part, re.I)  # "Season 04", "Season 1 - Year of the Open Road"
         if season:
             return ("%s Society Season %d" % (game, int(season.group(1)))).strip()
-        return part
+        return clean_title(part) or part  # without its product code: "One Shot - Sundered Waves {PZO1001}"
     return ""
 
 
@@ -394,6 +401,9 @@ def sort_book(title, author="", series="", tags=(), formats=(), origin="", pages
         product = _product_line(folder_parts, lines)
         named = series_from_name(clean_title(name), verdict["game"])
         from_folder = _folder_series(folder_parts, verdict["game"])
+        if from_folder and clean_title(name).lower().startswith(from_folder.lower()):
+            # one spelling for one series: the folder says "KingMaker", its books "Kingmaker - 01 - Stolen Land"
+            from_folder = clean_title(name)[:len(from_folder)]
         role, role_seen = _role(role_name, folder_parts, bool(named or series or from_folder))
         verdict["role"], verdict["product_line"] = role, product
         if role_seen:

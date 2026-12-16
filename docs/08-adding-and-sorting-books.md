@@ -127,6 +127,25 @@ Each book shows what confirming would change, the new value over the old.
   books that arrived in the same folder, or are named alike when the folder
   is not known. Each keeps its own title and number.
 
+At the top of each tab, **Write all N to the library** writes every clear
+suggestion in that tab with one press, after one copy of the library
+database. A suggestion is clear when the folder and the name agree, nothing
+is a guess, and a new title only tidies the file name the library took.
+Each book gets its own title, author, series, publisher and tags, as the
+page lists them. Books where clues disagree, where a title someone gave
+would be replaced, or that share a name and cannot be told apart stay for
+you. No rule is learned from these, since nobody looked at their folders.
+
+The sorter reads names as they are really written: a scenario's code and
+dash come off its title ("S07-15 - The Deepmarket Deception" is "The
+Deepmarket Deception", Pathfinder Society Season 7, number 15), an "author"
+that is a piece of the file name ("Bestiary 3 {PZO2107}", "Cleaned by VH")
+gives way to the publisher, and a publisher has one spelling ("Paizo
+Publishing, LLC" is Paizo). When the file carried its own title and a real
+author, that title is kept over the file's name. After an update that
+changes how names are read, press **Sort the whole library again** once so
+the waiting suggestions are made afresh.
+
 Books that share a title and author come first. The library shows them as
 copies of one book, so they share one set of tags until one is given its
 own title. After them come the biggest batches.
