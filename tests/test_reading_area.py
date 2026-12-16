@@ -120,7 +120,7 @@ def test_a_book_read_elsewhere_is_looked_for_and_only_saved_when_asked(app, clie
     # a book the library already has is not looked for
     assert client.post("/api/me/outside", json={"title": "Dracula", "author": "Bram Stoker"}).get_json()["looking"] is False
     copies = lambda: client.get("/api/me/outside/copies").get_json()  # noqa: E731
-    assert copies() == {"found": [], "looking": ["North and South"]}
+    assert copies() == {"found": [], "looking": ["North and South"], "kindle_looking": 0}
 
     # another book, an audiobook and a copy nobody shares are not it
     shared[:] = [release("Elizabeth Gaskell - Wives and Daughters epub"), release("Elizabeth Gaskell - North and South m4b"),
@@ -143,7 +143,7 @@ def test_a_book_read_elsewhere_is_looked_for_and_only_saved_when_asked(app, clie
 
     assert client.post("/api/me/outside/copies/save", json={"book_key": "nope"}).status_code == 404
     assert client.post("/api/me/outside/copies/save", json={"book_key": added["book_key"]}).status_code == 200
-    assert grabbed == ["g2"] and copies() == {"found": [], "looking": []}
+    assert grabbed == ["g2"] and copies() == {"found": [], "looking": [], "kindle_looking": 0}
     with app.app_context():
         assert app.hub.con().execute("SELECT COUNT(*) FROM requests WHERE guid='g2'").fetchone()[0] == 1
 

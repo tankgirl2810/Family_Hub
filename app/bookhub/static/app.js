@@ -2438,6 +2438,9 @@ function bookCard(book, onChange, opts) {
   let status = 'Not started';
   if (book.status === 'reading') status = Math.round(book.percent) + '%' + (book.device ? ' · on ' + book.device : '') + (book.in_library ? '' : ' · reading');
   if (book.status === 'finished') status = 'Finished ' + niceDate(book.finished);
+  if (book.status === 'dnf') status = 'Not finished';
+  // The library has a copy now: "On Kindle only" gives way to a quiet note of where it came from.
+  if (book.in_library && book.kindle && !isGuest()) status = 'From Kindle · ' + status;
   let action = el('div', { class: 'small dim', text: 'Read outside the library' });
   if (book.kindle) {
     action = el('div', { class: 'stack gap6' }, el('strong', { class: 'small', text: 'On Kindle only' }),
@@ -2462,6 +2465,9 @@ function bookCard(book, onChange, opts) {
     el('div', { class: 'card-foot' },
       action,
       book.goodreads_id ? goodreadsLink(book) : null,
+      book.editable && onChange ? el('div', { class: 'row gap8' },
+        el('button', { class: 'linkish', type: 'button', text: 'Edit', 'aria-label': 'Edit ' + book.title, onclick: () => editOutside(book, onChange) }),
+        el('button', { class: 'linkish', type: 'button', text: 'Remove', 'aria-label': 'Remove ' + book.title, onclick: () => removeOutside(book, onChange) })) : null,
       book.in_library && !isGuest() ? (book.on_shelf ? el('div', { class: 'small ok', text: 'In my books ✓' })
         : el('button', { class: 'btn sm', type: 'button', 'aria-label': 'Add to my books: ' + book.title, text: 'Add to my books',
             onclick: () => setShelf(book.id, true).then(onChange).catch(oops) })) : null));
@@ -3592,6 +3598,7 @@ async function pageBook(id) {
       el('span', { class: 'fmt', text: book.formats.join(' · ') }), el('span', { class: 't t-hero', text: book.has_cover ? '' : book.title }), jacketAuthor(book),
       book.status === 'reading' && !guest ? el('span', { class: 'ribbon', style: '--at:' + Math.max(16, Math.min(100, Math.round(book.percent || 0))) + '%',
         title: Math.round(book.percent || 0) + '% read', 'aria-hidden': 'true' }, el('b', { text: Math.round(book.percent || 0) + '%' })) : null),
+    book.kindle ? el('span', { class: 'tag', text: 'From Kindle', title: 'You also have this book in your Kindle library' }) : null,
     book.formats.map((fmt, index) => el('a', { class: 'btn' + (index === 0 ? ' pri' : ''), href: '/api/books/' + id + '/download/' + fmt, text: 'Download ' + fmt })),
     book.formats.length || book.converted ? null : el('p', { class: 'small warn',
         text: 'The library has this book\'s details but no file for it, so there is nothing to download. Adding the file again in Calibre-Web fixes it.' }),
@@ -4100,15 +4107,7 @@ async function pageDashboard(sub) {
           text: (book.in_library || book.percent ? Math.round(book.percent) + '% · ' : 'Started ' + niceDate(book.started) + ' · place not reported · ') + (book.device ? 'last read on ' + book.device + ' · ' : '') + 'updated ' + ago(book.updated).toLowerCase() }))))
       : el('p', { class: 'small dim', text: 'Nothing on the go right now.' }));
 
-  const oTitle = el('input', { type: 'text' }), oAuthor = el('input', { type: 'text' }), oPages = el('input', { type: 'number', min: 1 });
-  const oStatus = el('select', {}, el('option', { value: 'finished', text: 'Finished' }), el('option', { value: 'reading', text: 'Reading now' }));
-  // The day it was finished: today unless another is picked, never a day still to come.
-  const day = new Date(), today = day.getFullYear() + '-' + String(day.getMonth() + 1).padStart(2, '0') + '-' + String(day.getDate()).padStart(2, '0');
-  const oFinished = el('input', { type: 'date', max: today, value: today });
-  const oRating = el('select', {}, el('option', { value: '', text: 'Not rated' }),
-    [5, 4, 3, 2, 1].map((stars) => el('option', { value: stars, text: plural(stars, 'star') })));
-  const finishedField = field('Date finished', oFinished);
-  oStatus.onchange = () => { finishedField.hidden = oStatus.value !== 'finished'; };
+  const oFields = outsideFields();
   // Copies of books read elsewhere that the hub found on the download sites; nothing is fetched until Save is pressed.
   const copies = el('div', { class: 'stack' });
   async function drawCopies() {
@@ -4127,20 +4126,20 @@ async function pageDashboard(sub) {
           el('button', { class: 'btn sm pri', type: 'button', text: 'Save a copy', onclick: answer(book, 'save', 'Sent to the download client. It joins the library when it arrives.') }),
           el('button', { class: 'btn sm', type: 'button', text: 'No thanks', 'aria-label': 'Do not save a copy of ' + book.title, onclick: answer(book, 'dismiss', 'Left as it is.') }))))) : null,
       data.looking.length ? el('p', { class: 'small dim', role: 'status',
-          text: 'Looking for a copy to save to the server: ' + data.looking.join(', ') + '. A book is looked for once a day for a week.' }) : null);
+          text: 'Looking for a copy to save to the server: ' + data.looking.join(', ') + '. A book is looked for once a day for a week.' }) : null,
+      data.kindle_looking ? el('p', { class: 'small dim',
+          text: plural(data.kindle_looking, 'Kindle book') + ' without a copy on the server ' + (data.kindle_looking === 1 ? 'is' : 'are') + ' looked for once a week.' }) : null);
   }
   const outside = el('form', { class: 'panel cut', onsubmit: async (event) => {
     event.preventDefault();
     try {
-      const added = await api('POST', '/api/me/outside', { title: oTitle.value, author: oAuthor.value, pages: oPages.value,
-        status: oStatus.value, finished: oStatus.value === 'finished' ? oFinished.value : '', rating: oRating.value });
+      const added = await api('POST', '/api/me/outside', oFields.values());
       toast(added.looking ? 'Added. The hub will look for a copy to save to the server.' : 'Added.'); pageDashboard();
     } catch (err) { oops(err); }
   } }, head('Add a book read elsewhere'),
     el('p', { class: 'small dim', text: 'For Kindle Unlimited, paper books or anything else outside the family library.' }),
-    el('div', { class: 'row end' }, field('Title', oTitle), field('Author', oAuthor), field('Pages (optional)', oPages), field('Status', oStatus),
-      finishedField, field('My rating (optional)', oRating),
-      el('button', { class: 'btn pri', type: 'submit', text: 'Add book' })),
+    el('div', { class: 'row end' }, oFields.nodes, el('button', { class: 'btn pri', type: 'submit', text: 'Add book' })),
+    el('p', { class: 'small dim', text: 'Not finished is for a book you gave up on: it is kept, but left out of your reading counts. To change or remove a book later, find it in the Library.' }),
     copies,
     appState.me.tracker_linked ? el('div', { class: 'row' }, el('button', { class: 'btn', type: 'button', text: 'Update from Hardcover now', onclick: async () => {
       try { const result = await api('POST', '/api/me/tracker-sync'); toast(plural(result.updated, 'book') + ' updated.'); pageDashboard(); } catch (err) { oops(err); }
@@ -4178,6 +4177,53 @@ async function pageDashboard(sub) {
   drawCopies().catch(() => {});  // the form works without it
 }
 
+// The fields for a book read elsewhere: for adding one on the Dashboard, and for putting one right from its card.
+function outsideFields(book) {
+  const day = new Date(), today = day.getFullYear() + '-' + String(day.getMonth() + 1).padStart(2, '0') + '-' + String(day.getDate()).padStart(2, '0');
+  const title = el('input', { type: 'text', value: book ? book.title : '' }), author = el('input', { type: 'text', value: book ? book.author : '' });
+  const pages = el('input', { type: 'number', min: 1, value: book && book.pages ? book.pages : '' });
+  const status = el('select', {}, [['finished', 'Finished'], ['reading', 'Reading now'], ['dnf', 'Not finished']].map(([value, text]) =>
+    el('option', { value, text, selected: book ? book.status === value : value === 'finished' })));
+  // The day it was finished: today unless another is picked, never a day still to come.
+  const finished = el('input', { type: 'date', max: today, value: book ? (book.finished || '').slice(0, 10) : today });
+  const rating = el('select', {}, el('option', { value: book ? '0' : '', text: 'Not rated' }),
+    [5, 4, 3, 2, 1].map((stars) => el('option', { value: stars, text: plural(stars, 'star'), selected: !!book && book.rating === stars })));
+  const where = el('select', {}, el('option', { value: '', text: 'Paper or anything else' }), el('option', { value: 'kindle', text: 'Kindle', selected: !!book && book.kindle }));
+  const finishedField = field('Date finished', finished);
+  const show = () => { finishedField.hidden = status.value !== 'finished'; };
+  status.addEventListener('change', show);
+  show();
+  return {
+    nodes: [field('Title', title), field('Author', author), field('Pages (optional)', pages), field('Status', status),
+      finishedField, field('My rating (optional)', rating), field('Read on', where)],
+    values: () => ({ title: title.value, author: author.value, pages: pages.value, status: status.value,
+      finished: status.value === 'finished' ? finished.value : '', rating: rating.value, kindle: where.value === 'kindle' }),
+  };
+}
+
+// Edit and Remove on the card of a book this person typed in as read elsewhere.
+function editOutside(book, onChange) {
+  const fields = outsideFields(book);
+  const box = el('dialog', { class: 'ask', 'aria-labelledby': 'edit-outside-title' });
+  const form = el('form', { class: 'stack', onsubmit: async (event) => {
+    event.preventDefault();
+    try {
+      await api('POST', '/api/me/outside/edit', Object.assign({ book_key: book.key }, fields.values()));
+      box.close(); toast('Saved.'); onChange();
+    } catch (err) { oops(err); }
+  } }, el('h2', { id: 'edit-outside-title', text: 'Edit ' + book.title }), fields.nodes,
+    el('div', { class: 'row ask-buttons' }, el('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => box.close() }),
+      el('button', { class: 'btn pri', type: 'submit', text: 'Save' })));
+  box.append(form);
+  box.addEventListener('close', () => box.remove());
+  document.body.append(box);
+  box.showModal();
+}
+async function removeOutside(book, onChange) {
+  if (!await ask('Remove ' + book.title + ' from the books you have read? Its dates, rating and your own tags for it go too.', { yes: 'Remove book', danger: true })) return;
+  try { await api('POST', '/api/me/outside/remove', { book_key: book.key }); toast('Removed.'); onChange(); } catch (err) { oops(err); }
+}
+
 // Kindle: the books in this person's Kindle library and a diary of the days each one moved on. Amazon gives
 // out no reading history, so a script run on the Kindle library page saves where each book is up to, and every
 // file brought in here is one entry in the diary (see kindle.py). Finished is pressed here: Amazon does not say
@@ -4197,6 +4243,27 @@ function kindlePanel() {
       draw(got);
     } catch (err) { oops(err); }
     picker.value = '';
+  });
+  // A CSV of Kindle books (Amazon's "Request your data" files, or a list): shown as a count first, saved on a yes.
+  const sheet = el('input', { type: 'file', accept: '.csv,text/csv,.tsv,.txt', class: 'kd-file', 'aria-label': 'A CSV file of Kindle books' });
+  const undated = el('select', { 'aria-label': 'Books with no day finished are' }, el('option', { value: 'dnf', text: 'Not finished' }), el('option', { value: 'reading', text: 'Reading now' }));
+  sheet.addEventListener('change', async () => {
+    const file = sheet.files[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const found = await api('POST', '/api/me/outside/import', { text, undated: undated.value });
+      const parts = [found.finished ? found.finished + ' finished' : '', found.reading ? found.reading + ' reading now' : '', found.dnf ? found.dnf + ' not finished' : ''].filter(Boolean).join(', ');
+      if (!found.new) toast('Nothing new in that file: ' + plural(found.already, 'book') + ' already here.');
+      else if (await ask(plural(found.new, 'new book') + ' in that file (' + parts + ')' + (found.already ? '; ' + found.already + ' already here are left as they are' : '')
+          + '. The first: ' + found.sample.join(', ') + '. Each is added as read on Kindle and can be edited or removed in the Library.',
+          { yes: 'Bring in ' + plural(found.new, 'book'), title: 'Bring these in?' })) {
+        await api('POST', '/api/me/outside/import', { text, undated: undated.value, save: true });
+        toast(plural(found.new, 'book') + ' brought in.');
+        pageDashboard();
+      }
+    } catch (err) { oops(err); }
+    sheet.value = '';
   });
   const copy = el('button', { class: 'btn sm', type: 'button', text: 'Copy the script', onclick: async () => {
     try {
@@ -4233,6 +4300,9 @@ function kindlePanel() {
     fill(box, head('Kindle', data.last_import ? el('span', { class: 'small dim', text: 'Last brought in ' + niceDate(data.last_import) }) : null),
       el('p', { class: 'small dim', text: 'Amazon only gives out how far you are in each book. Each time you bring a file in, Family Hub notes which books moved on since the last one, so bring one in often (weekly is fine) to see the days you read. Press Finished when you finish one.' }),
       steps,
+      el('div', { class: 'stack gap6' }, el('h3', { text: 'Or bring in a list of books' }),
+        el('p', { class: 'small dim', text: 'A CSV file with a title for each book, such as the Kindle files in Amazon\'s "Request your data" download. An author and a day finished are used when the file has them.' }),
+        el('div', { class: 'row gap8' }, sheet, el('label', { class: 'small' }, 'Books with no day finished are ', undated))),
       data.books.length ? groups.filter(([, books]) => books.length).map(([name, books]) => el('div', { class: 'stack gap8' },
         el('h3', { text: name + ' (' + books.length + ')' }),
         el('div', { class: 'list' }, (name === 'Not started' ? books.slice(0, 8) : books).map(bookLine)),

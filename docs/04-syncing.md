@@ -130,10 +130,24 @@ person is fine. Someone without a Kindle skips this section.
 **If the chain is more trouble than it is worth:** use **Dashboard → Add a
 book read elsewhere**. Typing a title when you finish a Kindle book takes a
 few seconds and gives the same stats.
-You can give the day you finished it and a rating. If the family
-can find new books ([guide 5](05-finding-new-books.md)), the hub then looks
-for a copy once a day for a week and offers it on the Dashboard; nothing is
-downloaded until you press **Save a copy**.
+You can give the day you finished it, a rating, and whether you read it
+on Kindle. **Not finished** is for a book you gave up on: it is kept, but
+left out of your reading counts. To change or remove one of these books
+later, find it in the Library and press **Edit** or **Remove** on its card.
+
+For a long list, the **Kindle** panel on the Dashboard takes a CSV file
+with a title for each book (**Or bring in a list of books**), such as the
+Kindle files in Amazon's "Request your data" download. It shows how many
+books it found before anything is saved, and leaves alone the ones you
+already have.
+
+If the family can find new books ([guide 5](05-finding-new-books.md)), the
+hub then looks for a copy and offers it on the Dashboard; nothing is
+downloaded until you press **Save a copy**. A book you typed in is looked
+for once a day for a week; a Kindle book once a week for as long as the
+library has no copy. Once the library has it, its card says **From Kindle**
+instead of **On Kindle only**. Kindle books also get genre tags and a page
+count from the catalogues, with or without a copy.
 
 ## What "syncing together" covers
 
