@@ -6,7 +6,7 @@ There are two separate streams of reading, and they sync differently.
 |---|---|---|
 | Books from the family library, read in Readest or KOReader | The app reports straight to Family Hub | Exact position, per device |
 | Kindle books (including Kindle Unlimited) | Kindle → Goodreads → Family Hub | Started and finished only |
-| Anything else | You add it by hand on the Dashboard | Whatever you enter |
+| Anything else | You add it by hand with **Add a book** | Whatever you enter |
 
 > Device sync and the Hardcover import have **not yet been tested with real
 > devices or accounts** (see the README). Treat this guide as the intended
@@ -31,7 +31,7 @@ a custom server.
 *Readest*
 
 1. Get the book onto the device: add your Family Hub catalogue in Readest
-   and download from **My books** ([guide 9](09-devices-and-my-books.md)).
+   and download from **My list** ([guide 9](09-devices-and-my-books.md)).
    Or open Family Hub in the browser, press **Download EPUB**, and open the
    file in Readest.
 2. Open a book, then **Book menu → KOReader Sync**.
@@ -127,27 +127,38 @@ It is only worth it if you already use Hardcover.
 Each profile links its own accounts, so a different Kindle account per
 person is fine. Someone without a Kindle skips this section.
 
-**If the chain is more trouble than it is worth:** use **Dashboard → Add a
-book read elsewhere**. Typing a title when you finish a Kindle book takes a
-few seconds and gives the same stats.
-You can give the day you finished it, a rating, and whether you read it
-on Kindle. **Not finished** is for a book you gave up on: it is kept, but
-left out of your reading counts. To change or remove one of these books
-later, find it in the Library and press **Edit** or **Remove** on its card.
+**If the chain is more trouble than it is worth:** press **Add a book** on
+the Library (it is on the Dashboard too). The page has three ways in:
 
-For a long list, the **Kindle** panel on the Dashboard takes a CSV file
-with a title for each book (**Or bring in a list of books**), such as the
-Kindle files in Amazon's "Request your data" download. It shows how many
-books it found before anything is saved, and leaves alone the ones you
-already have.
+- **Type it in.** Typing a title when you finish a Kindle or paper book
+  takes a few seconds and gives the same stats. Only the title is needed.
+  You can give the day you finished it (or how far you are), a rating, and
+  whether you read it on Kindle. **Gave up** is for a book you stopped: it
+  is kept, but left out of your reading counts.
+- **From Kindle.** A small script reads how far you are in each book from
+  your Kindle library page and saves a file; bring that file in every week
+  or so. It needs a computer. Family Hub says how many books the file holds
+  and asks before saving anything.
+- **From a list.** A CSV file with a title for each book, such as the Kindle
+  files in Amazon's "Request your data" download. It shows how many books
+  it found before anything is saved, and leaves alone the ones you already
+  have.
+
+To change or remove one of these books later, find it in the Library and
+press **Edit or remove** on its card. Removing waits a few seconds behind an
+**Undo**.
 
 If the family can find new books ([guide 5](05-finding-new-books.md)), the
-hub then looks for a copy and offers it on the Dashboard; nothing is
+hub then looks for a copy and offers it on the Add a book page; nothing is
 downloaded until you press **Save a copy**. A book you typed in is looked
 for once a day for a week; a Kindle book once a week for as long as the
 library has no copy. Once the library has it, its card says **From Kindle**
 instead of **On Kindle only**. Kindle books also get genre tags and a page
-count from the catalogues, with or without a copy.
+count from the catalogues, with or without a copy, and a cover: Amazon's
+own when the book's Amazon number (ASIN) is known, else Open Library's. The
+number comes with a Kindle file or a list brought in, or can be typed under
+**Edit** (it is in the book's Amazon address, after `/dp/`). Only the number
+is sent to Amazon.
 
 ## What "syncing together" covers
 
@@ -156,5 +167,5 @@ count from the catalogues, with or without a copy.
   sync; every device sees the same thing in the browser.
 - New books: appear in the library for everyone as soon as the library
   manager has added them.
-- Books on devices: each person's **My books** list, fetched by reading
+- Books on devices: each person's **My list** list, fetched by reading
   apps or emailed to a Kindle ([guide 9](09-devices-and-my-books.md)).

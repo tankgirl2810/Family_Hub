@@ -23,8 +23,8 @@ sample reading history. Delete that folder to start again from scratch.
 
 Things worth trying:
 
-- Library → press **Refine**, under **Add tags as** choose **− Must not have**, click the tag
-  `Slow burn` (under **All tags** if it is not shown), then press **Search**.
+- Library → press **Tags and options**, beside **A tag you pick** choose **Must not have**, then click the tag
+  `Slow burn` (under **All tags** if it is not shown). The books change straight away.
 - Open a book → add a family tag, add a personal tag, give it stars.
 - Dashboard → click a filter chip, then switch between Books and Pages.
 - Admin → Books → **Back up now**, then **Download book data**.

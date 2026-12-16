@@ -53,7 +53,6 @@ a.cover { text-decoration: none; }
   color: #f6f3ec; font-size: 12px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; pointer-events: none; }
 .readnote.going { top: 30%; background: var(--accent); color: var(--accent-ink); }
 /* Library, Pick one for me (readnote.pick is the band on its cover): the picked book is lifted off the shelf and ringed in the accent. */
-.lib-count { align-items: center; }
 .pick-note:empty { display: none; }
 .book.picked .coverwrap { outline: 2px solid var(--accent); outline-offset: 5px; }
 @media (prefers-reduced-motion: no-preference) {
@@ -206,13 +205,31 @@ html { overflow-anchor: none; }
 
 /* The library: which part and kind along the top, then the search panel. */
 .lib-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-.lib-search { gap: 12px; }
-.lib-sort { margin-left: auto; }
-.lib-opt.lib-sort > .lab { min-width: 0; }
+/* One line to search on: the box takes the room, Search and "Tags and options" sit beside it. */
+.lib-search { display: flex; align-items: center; gap: 8px; }
+.lib-search input[type="search"] { flex: 1 1 auto; min-width: 0; min-height: var(--control-h, 42px); padding: 0 12px; }
+.lib-search .btn { flex: none; }
+.lib-search .btn[aria-expanded]::after { content: ""; width: 7px; height: 7px; margin-left: 8px; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg); }
+.lib-search .btn[aria-expanded="true"]::after { transform: translateY(2px) rotate(-135deg); }
+.lib-search .btn[aria-expanded="true"] { background: var(--panel2); }
+.term .hint { padding-right: 8px; }
+/* Tags and options, open: the tags, what their dots mean, then the rarely changed options folded under them. */
+.lib-tags { gap: 12px; }
 .lib-opt { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .lib-opt > .lab { min-width: 92px; }
-.lib-search details summary { cursor: pointer; width: max-content; }
-.lib-search details p { margin: 6px 0 0; max-width: 80ch; }
+.lib-more { border-top: 1px dashed var(--line); padding-top: 10px; }
+.lib-more > summary { cursor: pointer; width: max-content; }
+.lib-more > .stack { margin-top: 12px; }
+.lib-more p { margin: 0; max-width: 75ch; }
+/* Under the search: how many books, then how they are ordered and which are shown, then Covers or Shelf. */
+.lib-count { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.lib-count > [role="status"] { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-right: auto; }
+.lib-picks { display: flex; flex-wrap: wrap; gap: 8px 14px; order: 1; }
+.lib-view { order: 2; }
+.pick { display: inline-flex; align-items: center; gap: 8px; }
+.pick > select { min-height: 36px; padding: 0 8px; border: 1px solid var(--line2); border-radius: 0; background: var(--bg); color: var(--ink); cursor: pointer; }
+.pick > select:hover { border-color: var(--ink); }
 
 /* Downloads → Speed: one slider from fastest to slowest. */
 .speed-now { font-size: 18px; }
@@ -246,7 +263,8 @@ html { overflow-anchor: none; }
 .book .card-tags { display: flex; gap: 6px; align-items: center; min-height: 1.4em; overflow: hidden; white-space: nowrap; }
 .book .card-tags .lab { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .book .card-tags .more { flex: none; font-size: 11px; padding: 0 6px; border: 1px solid var(--line); border-radius: 999px; }
-.book .card-rating { min-height: 2.8em; }
+.book .card-foot > a { min-height: 24px; display: inline-flex; align-items: center; }
+.book .card-edit { gap: 20px; }
 .book .card-foot { margin-top: auto; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; padding-top: 4px; }
 .book .badge { align-self: flex-start; font-size: 11px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 0; }
 
@@ -402,9 +420,6 @@ input[type="file"]:focus-visible { outline: 2px solid var(--accent); outline-off
   .detail .bside > :not(.cover) { grid-column: 2; }
 }
 
-/* Library: sort and Refine share a row under the search box. */
-.lib-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
-.refine { padding: 12px 0; border-top: 1px dashed var(--line); border-bottom: 1px dashed var(--line); }
 
 /* A button that reads as a link, for small in-text actions ("Read more"). */
 .linkish { background: none; border: 0; padding: 4px 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; min-height: 32px; }
@@ -651,7 +666,7 @@ th, td, .list > * { border-color: color-mix(in srgb, var(--line2) 45%, var(--lin
 .yearshelf .slot { height: var(--row); padding-bottom: 5px; display: flex; align-items: flex-end; gap: 3px; }
 .spine { position: relative; display: flex; justify-content: center; width: var(--w); height: var(--h); padding: 14px 0 8px; overflow: hidden;
   background: linear-gradient(90deg, rgb(0 0 0 / .32), transparent 22%, rgb(255 255 255 / .07) 48%, transparent 70%, rgb(0 0 0 / .38)), var(--cv);
-  color: #f2f1ec; text-decoration: none; border-radius: 2px 2px 0 0; }
+  color: #f2f1ec; text-decoration: none;  2px 0 0; }
 /* two gilt bands near the head of the spine */
 .spine::before { content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 4px; border-block: 1px solid rgb(255 255 255 / .38); }
 .spine.away { background-image: repeating-linear-gradient(135deg, rgb(255 255 255 / .16) 0 2px, transparent 2px 6px),
@@ -684,7 +699,7 @@ dialog.ask .ask-remove { margin-right: auto; }
 }
 
 /* The Library on a phone: its long introduction gives way to the books (the same words are on the computer). */
-@media (max-width: 600px) { body[data-page="library"] #main > .col.gap8:first-of-type > p.dim { display: none; } }
+@media (max-width: 600px) { body[data-page="library"] .page-top p.dim { display: none; } }
 
 /* Admin: the row of the page's panels under its title (jumpBar). */
 .jump { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -794,3 +809,112 @@ dialog.ask .ask-remove { margin-right: auto; }
 .search-more > summary { width: max-content; }
 .search-more .row { margin-top: 4px; }
 .search-more p { margin: 8px 0 0; max-width: 80ch; }
+
+/* The Library on a phone: the two rows of kinds scroll sideways on one line each instead of stacking, the search
+   keeps one line (Search is the keyboard's Enter key), and the three menus share a row, so covers reach the first screen. */
+@media (max-width: 600px) {
+  .lib-bar { gap: 8px; }
+  .lib-bar > .tabs { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .lib-bar > .tabs > button { flex: none; }
+  .lib-search input[type="search"] { min-height: 44px; }
+  .lib-search .btn { padding-inline: 14px; }
+  .lib-search .wide-only { display: none; }
+  .lib-count { gap: 10px 8px; }
+  .lib-count > [role="status"] { flex: 1 1 auto; }
+  .lib-picks { order: 3; flex: 1 0 100%; display: grid; grid-template-columns: 1fr 1.35fr 1fr; gap: 8px; }
+  .pick { flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; }
+  .pick > select { width: 100%; min-width: 0; font-size: 13px; padding: 0 6px; }
+}
+
+/* Add a book (#/add). The fields sit on a grid that drops to one column on a phone; the title and author take a
+   whole row each on a computer too, since they are the long ones. A missing title is said under its field. */
+.add-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 12px 16px; align-items: start; }
+.add-fields > .field.wide { grid-column: span 2; }
+.add-fields > .field.full { grid-column: 1 / -1; }
+.add-fields > [hidden] { display: none; }
+.field-err { margin: 6px 0 0; }
+.field input[aria-invalid="true"] { border-color: var(--danger); }
+.add-foot { align-items: center; gap: 12px 24px; }
+.add-foot > p { margin: 0; max-width: 60ch; }
+.measure { max-width: 72ch; margin: 0; }
+.kd-how > summary { cursor: pointer; width: max-content; max-width: 100%; }
+.kd-how > .kd-steps { margin-top: 12px; }
+.phone-only { display: none; }
+/* A button that opens the file chooser: the input is there for the keyboard and screen readers, not for the eye. */
+.file-pick { position: relative; cursor: pointer; }
+.file-pick > .file-in { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.file-pick:focus-within { outline: 2px solid var(--accent2, var(--ink)); outline-offset: 3px; }
+/* A notice with something to press (Undo). */
+#toast .toast-do { min-height: 32px; padding: 0 12px; border: 1.5px solid currentColor; border-radius: 999px; background: transparent; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+.page-top { align-items: flex-start; gap: 12px; }
+@media (max-width: 600px) {
+  .add-fields > .field:is(.wide, .full) { grid-column: auto; }
+  .add-foot .btn { flex: 1 1 100%; }
+  .phone-only { display: block; }
+  #toast .toast-do { min-height: 44px; }
+  .page-top > .btn { flex: none; }
+}
+
+/* Dashboard. The year in one sentence over its shelf: figures bold and wide, as the recap writes them. */
+.year-line { margin: 0 0 14px; font-size: 18px; line-height: 1.5; max-width: 70ch; text-wrap: pretty; }
+.year-line strong { font-weight: 800; font-stretch: 125%; font-variant-numeric: tabular-nums; }
+.ph .pick > .lab { display: none; }  /* the panel's heading already says "Your 2026" */
+/* Your taste: three plain columns in one section (no boxes inside the box), stacking on a phone. */
+.taste { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 28px 40px; align-items: start; }
+.taste h3 { margin: 0; }
+.taste .list + h3 { margin-top: 12px; }
+.taste p { margin: 0; }
+.taste .list > .row { align-items: baseline; gap: 12px; flex-wrap: nowrap; }
+.taste .list > .row > :last-child { flex: none; text-align: right; }
+/* The ratings as five piles of books on one shelf: a book lying flat for each one rated. */
+.piles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); column-gap: 8px; max-width: 320px; }
+.pile { display: grid; grid-template-rows: 1fr auto auto; justify-items: center; row-gap: 2px; }
+.pile-books { display: flex; flex-direction: column-reverse; align-items: center; gap: 2px; width: calc(100% + 8px); min-height: 11px;
+  padding-bottom: 2px; border-bottom: 2px solid var(--ink); align-self: end; }
+.pile-books > i { display: block; height: 9px; width: 76%; background: var(--ink); }
+.pile-books > i:nth-child(3n+2) { width: 66%; margin-left: 8%; }
+.pile-books > i:nth-child(3n) { width: 70%; margin-right: 6%; }
+.pile > strong { font-variant-numeric: tabular-nums; margin-top: 6px; }
+.pile > .lab { white-space: nowrap; }
+section[aria-label="More like what you like"] > div:not(.ph) { display: grid; gap: 12px; }
+section[aria-label="More like what you like"] h3, section[aria-label="More like what you like"] p { margin: 0; }
+
+/* A long shelf (the real library is thousands of books): a card far off the screen is not laid out, painted or
+   asked for its cover until it comes near. The size is a stand-in so the scrollbar stays honest; "auto" lets the
+   browser remember each card's real height once it has been seen. */
+.shelf > .book { content-visibility: auto; contain-intrinsic-size: auto 460px; }
+
+/* Polish pass. Square corners everywhere but capsules, doors and dots: the spines and the cover choices had strays. */
+.cover-choice { display: block; width: 86px; height: 129px; object-fit: cover; }
+.dash-top { align-items: center; }
+.hide-in { width: min(280px, 100%); }
+.term .val.lead { padding-left: 10px; }
+/* The trend chart's key: swatches the size of a legend, in the two ways the columns are filled. */
+.chart-key .sw { width: 12px; height: 12px; flex: none; }
+.chart-key .sw.here { background: var(--accent); }
+.chart-key .sw.away { background: repeating-linear-gradient(135deg, var(--accent2) 0 2px, transparent 2px 5px); border: 1px solid var(--accent2); }
+
+/* After the second critique. Links under a card are thumb-sized on a phone; a tall dialog scrolls inside the
+   screen instead of losing its buttons; the tag panel says how many books its terms leave. */
+@media (max-width: 860px) { .book .card-foot > a { min-height: 44px; } }
+dialog.ask { max-height: calc(100dvh - 32px); overflow-y: auto; }
+dialog.ask .ask-remove { margin-right: auto; }
+@media (max-width: 600px) { dialog.ask .ask-remove { flex: 1 0 100%; margin: 0 0 6px; } }
+.tag-count { display: flex; align-items: center; gap: 12px; margin: 0; }
+.tag-count:empty { display: none; }
+.pick.plain { flex-wrap: wrap; }
+
+/* Open findings, round two. A menu that narrows the list is outlined in ink; on a phone the three menus fold
+   behind "Sort and filter", which says how many are narrowing. */
+.pick.on > select { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.lib-picks-toggle { display: none; }
+.lib-picks-toggle .n { margin-left: 8px; padding: 0 6px; background: var(--ink); color: var(--bg); font-size: 12px; }
+@media (max-width: 600px) {
+  .lib-picks-toggle { display: inline-flex; order: 2; }
+  .lib-count > .lib-picks { display: none; }
+  .lib-count > .lib-picks.open { display: grid; }
+  .lib-view { flex: 0 1 auto; }
+}
+/* A striped spine that opens its edit dialog is a button dressed as a spine. */
+button.spine { border: 0; font: inherit; color: inherit; cursor: pointer; }
+.lib-search .wide-only { margin-left: -4px; }  /* the button's gap is wider than the space between two words */

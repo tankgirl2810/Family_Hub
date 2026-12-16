@@ -247,7 +247,7 @@ def kv(app, pattern):
 def test_deleting_a_series_takes_everything_of_it_away_and_it_stays_gone(app, client, series_server, monkeypatch):
     fake_files(monkeypatch)
     me = client.get("/api/state").get_json()["me"]["id"]
-    # Everything a followed series gathers: two series in My books, comic files, an app's place in one, queued
+    # Everything a followed series gathers: two series in My list, comic files, an app's place in one, queued
     # chapters, and chapters of it set aside in needs-attention from an earlier go.
     assert client.post("/api/series/8/follow", json={"on": True}).get_json()["queued"] == 1
     for series_id in (7, 8):
@@ -294,7 +294,7 @@ def test_deleting_a_series_takes_everything_of_it_away_and_it_stays_gone(app, cl
     # On the series server: not followed, nothing of it queued, no chapter file left. The other series is untouched.
     assert series_server.following == {8} and series_server.queued == [81]
     assert not any(c["isDownloaded"] for c in series_server.chapters[7])
-    # In Family Hub: no comic file, no record of one, nobody's My books, nothing set aside. The other series keeps its own.
+    # In Family Hub: no comic file, no record of one, nobody's My list, nothing set aside. The other series keeps its own.
     with app.app_context():
         assert not chapterfile.folder(app.hub, 7).exists()
         assert app.hub.con().execute("SELECT COUNT(*) FROM joined_books WHERE kind='chapters'").fetchone()[0] == 0

@@ -1,9 +1,9 @@
-# 9. Devices and "My books"
+# 9. Devices and "My list"
 
-The Library shows every book the family has. **My books** is each person's
+The Library shows every book the family has. **My list** is each person's
 own list: the books they want on their devices.
 
-- Reading apps (Readest, KOReader) fetch My books themselves from a private
+- Reading apps (Readest, KOReader) fetch My list themselves from a private
   catalogue.
 - A Kindle cannot do that, so Family Hub emails books to it.
 
@@ -11,20 +11,21 @@ own list: the books they want on their devices.
 > yet with a real Kindle, Gmail account or Readest. Expect to adjust details
 > the first time.
 
-## My books
+## My list
 
-- On the Library page, press **Add to my books** under a book. The card
+- On the Library page, press **Add to my list** under a book. The card
   then says **Already in my library**.
 - To take a book off your list, open the book's page and press **In my
   books**.
-- Your reading app's catalogue lists My books on their own.
-- **Dashboard → My books** shows the whole list in one place, in groups:
+- Your reading app's catalogue lists My list on their own.
+- **Dashboard → My list** shows the whole list in one place, in groups:
   - **For your reading app**: how much of your list your reading app has
     (see below). It only shows once you have something on your list.
   - **On my devices**: each book on your list, where it stands on each
     Kindle (sent, sending, not sent, with the button that fits), and a
     **Take off my list** button.
-  - **Reading now**, then **Finished**, the most recent first.
+
+  What you are reading and have finished is on **Dashboard → My reading**.
 
   **Refresh** at the top looks for new books and reading straight away and
   gets your series ready for your reading app.
@@ -46,7 +47,7 @@ your list.
 | Kind | What Family Hub does for it |
 |---|---|
 | Kindle | Emails books to the Kindle's own address |
-| Readest | Offers My books through a catalogue; tracks reading position |
+| Readest | Offers My list through a catalogue; tracks reading position |
 | KOReader | The same as Readest |
 | Kobo | Nothing automatic; download in the Kobo's browser, or install KOReader |
 | Other | Just keeps the name and a link |
@@ -65,23 +66,23 @@ type your own to replace it.
    - Address: `http://<server>:8090/opds`
    - User name: your profile name, exactly as Family Hub shows it
    - Password: the sync password
-3. Open **My books** in the catalogue and download what you want. **The
+3. Open **My list** in the catalogue and download what you want. **The
    whole family library** and search cover everything else.
 
 **Comic series are one book.** Graphic novels and manga kept as volumes (CBZ or CBR) are one entry in
 the catalogue. It downloads as one EPUB running from the first volume to the last, with a contents list
 entry for each volume, so the reading app's contents button jumps straight to any volume (the same pages
-as one CBZ file are offered too). Choosing any volume for My books brings the whole series. A series
+as one CBZ file are offered too). Choosing any volume for My list brings the whole series. A series
 followed chapter by chapter comes the same way, with a contents entry per chapter, once you press **Add
-to my books** on its page. When a new volume arrives, the series
+to my list** on its page. When a new volume arrives, the series
 comes again as a new, longer book; delete the shorter one in the reading app.
 
-A long series takes a few minutes to put together the first time. Until it is ready, My books lists it
+A long series takes a few minutes to put together the first time. Until it is ready, My list shows it
 with "Being put together on the server" and nothing to download, and Readest's automatic download picks
 it up on a later check. The series card in the Library carries a badge while this goes on, and on every
 page a note in the bottom-left corner says what is being added and how far along it is.
 
-**My books → For your reading app** lists everything on your list as the reading app gets it (a comic
+**My list → For your reading app** lists everything on your list as the reading app gets it (a comic
 series once per part, a series by chapter once per 50 chapters), with a bar for how much of it is on
 the app. What is still to come is split into **Being made on the server** (**Being put together** with
 its percentage, **Waiting its turn**, or why it could not be made) and **Ready, not fetched yet**
@@ -103,8 +104,8 @@ finished, and finishing the book finishes them all, with your reading stats coun
 a series by chapter, the chapters you have passed are marked read on the series server.
 
 **Automatic downloads (Readest).** If the catalogue's automatic download is
-switched on, Readest downloads only **My books** by itself: press **Add to
-my books** in Family Hub and the book appears in Readest shortly after.
+switched on, Readest downloads only **My list** by itself: press **Add to
+my list** in Family Hub and the book appears in Readest shortly after.
 Everything else downloads only when you tap it in the catalogue. (An older
 Family Hub pointed Readest at the whole library; if Readest already took
 every book, delete the unwanted ones in Readest, then remove and add the
@@ -151,11 +152,11 @@ for services that use it).
    anyone not on this list.
 3. In Family Hub add the device: kind **Kindle**, a name, and the Kindle's
    address. Leave **Send books automatically** ticked to have every book
-   added to My books sent straight away.
+   added to My list sent straight away.
 
 ### Sending
 
-- With **Send automatically** on, adding a book to My books sends it.
+- With **Send automatically** on, adding a book to My list sends it.
 - Otherwise open the book and press **Send to** *device name*.
 - The book's page shows **Sent to** *device* with the date, or the reason it
   was not sent, with **Try again**.
@@ -193,7 +194,7 @@ An admin can do all of this from their own profile.
 
 ## What is kept where
 
-- My books lists are part of the daily book-data backup
+- Each My list is part of the daily book-data backup
   ([guide 6](06-your-data-and-backups.md)).
 - Devices, Kindle addresses and the mail password are kept in Family Hub's
   database only. They are in a copy of the `stack/bookhub` folder, not in

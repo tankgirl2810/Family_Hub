@@ -97,10 +97,12 @@ function redraw(node, kids) {
 // A notice goes by itself after a few seconds (held while the pointer or focus is on it). A problem stays until
 // it is closed or the next notice replaces it: an error that vanished before it was read was no help.
 let toastTimer = null;
-function toast(message, isError, ms) {
+// action: { text, run } adds a button to the notice (Undo), which closes it.
+function toast(message, isError, ms, action) {
   const box = document.getElementById('toast');
   const hide = () => { box.className = ''; box.replaceChildren(); };
-  const close = isError ? el('button', { class: 'toast-x', type: 'button', 'aria-label': 'Close this message', text: '×', onclick: hide }) : null;
+  const close = isError ? el('button', { class: 'toast-x', type: 'button', 'aria-label': 'Close this message', text: '×', onclick: hide })
+    : action ? el('button', { class: 'toast-do', type: 'button', text: action.text, onclick: () => { hide(); action.run(); } }) : null;
   box.replaceChildren(el('span', { text: message }), ...(close ? [close] : []));
   box.className = 'show' + (isError ? ' err' : '');
   box.setAttribute('role', isError ? 'alert' : 'status');  // an error is read out straight away, a notice waits its turn
@@ -113,6 +115,8 @@ function toast(message, isError, ms) {
   later();
 }
 const oops = (err) => { if (!(err instanceof Stale)) toast(err.message, true); };
+// A problem said on one screen is not carried to the next.
+function clearErrorToast() { const box = document.getElementById('toast'); if (box.classList.contains('err')) { box.className = ''; box.replaceChildren(); } }
 
 // Asking before something that cannot be taken back, in the hub's own look rather than the browser's grey box.
 // A <dialog> shown as modal keeps focus inside it, closes on Esc, and puts focus back on the button that opened it.
@@ -164,7 +168,7 @@ const qs = (params) => Object.entries(params).filter(([, value]) => value !== ''
 // waits until you STOP typing for ms before calling fn, so the search box doesn't fire on every keystroke
 const debounce = (fn, ms) => { let timer; return (...args) => { clearTimeout(timer); timer = setTimeout(() => fn(...args), ms); }; };
 const plural = (count, word, many) => count + ' ' + (count === 1 ? word : (many || word + 's'));
-const niceDate = (iso) => { if (!iso) return ''; const date = new Date(iso.length === 10 ? iso + 'T00:00:00' : iso); return isNaN(date) ? iso : date.toLocaleDateString(undefined,
+const niceDate = (iso) => { if (!iso) return ''; const date = new Date(iso.length === 10 ? iso + 'T00:00:00' : iso); return isNaN(date) ? iso : date.toLocaleDateString('en-AU',
     { day: 'numeric', month: 'short', year: 'numeric' }); };
 function ago(iso) {
   if (!iso) return 'Never';
@@ -182,6 +186,31 @@ function field(labelText, input, cls) {
   const id = 'f' + Math.random().toString(36).slice(2, 9);
   input.id = id;
   return el('div', { class: 'field ' + (cls || '') }, el('label', { class: 'lab', for: id, text: labelText }), input);
+}
+// One of a few choices, as the browser's own menu: a small label and a select. options: [[value, label], ...]
+function pick(labelText, options, value, onPick) {
+  const select = el('select', { onchange: (event) => onPick(event.target.value) }, options.map(([key, label]) => el('option', { value: key, text: label })));
+  select.value = value;
+  return el('label', { class: 'pick' }, el('span', { class: 'lab', text: labelText }), select);
+}
+// A radiogroup the keyboard reaches once: Tab lands on the chosen one, the arrow keys move and choose.
+function roving(row) {
+  const radios = [...row.querySelectorAll('[role="radio"]')];
+  radios.forEach((radio) => { radio.tabIndex = radio.getAttribute('aria-checked') === 'true' ? 0 : -1; });
+  if (radios.length && !radios.some((radio) => radio.tabIndex === 0)) radios[0].tabIndex = 0;
+  if (row.dataset.roving) return;
+  row.dataset.roving = '1';
+  row.addEventListener('keydown', (event) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+    if (!step) return;
+    const now = [...row.querySelectorAll('[role="radio"]')];
+    const next = now[(now.indexOf(document.activeElement) + step + now.length) % now.length];
+    if (!next) return;
+    event.preventDefault();
+    next.click();
+    // choosing redraws the row: the focus goes to whichever button is now the chosen one
+    (row.querySelector('[role="radio"][aria-checked="true"]') || next).focus();
+  });
 }
 // A panel heading: the title, the design's hatch, then anything that sits on the right.
 function head(title, ...right) {
@@ -232,10 +261,10 @@ const seesDownloads = () => !!appState.me && !isGuest() && (isAdmin() || ((!!app
 // it has an address. The server leaves the address out for guests and restricted profiles.
 const seesVault = () => !!appState.me && !isGuest() && (isAdmin() || !!appState.vault);
 const canSort = () => appState.me && !appState.me.guest && (appState.me.role === 'admin' || appState.me.can_tag);
-// Add a book to someone's "My books" or take it off, then say what happened. profile is for admins acting for someone else.
+// Add a book to someone's "My list" or take it off, then say what happened. profile is for admins acting for someone else.
 async function setShelf(bookId, on, profile) {
   const result = await api('POST', '/api/books/' + bookId + '/shelf', { on, profile_id: profile ? profile.id : undefined });
-  const whose = profile ? profile.name + "'s books" : 'your books';
+  const whose = profile ? profile.name + "'s list" : 'your list';
   if (on) toast('Added to ' + whose + '.' + (result.sending.length ? ' Sending to ' + result.sending.join(' and ') + '.' : ''));
   else if (result.still_on.length) toast('Removed from ' + whose + '. Reading history is kept. The copy on ' + result.still_on.join(' and ') + ' stays there until it is deleted on the device itself.',
       false, 10000);
@@ -444,7 +473,7 @@ async function route() {
   let page = parts[0] || (appState.me ? 'home' : 'profiles');
   if (appState.setup_needed) { shell('profiles'); return pageSetup(); }
   if (!appState.me) page = 'profiles';
-  if (isGuest() && ['dashboard', 'mybooks', 'admin', 'sort', 'tags', 'copies', 'discover', 'devices', 'series', 'read', 'movies', 'watch', 'downloads', 'watchlist'].includes(page)) page = 'library';
+  if (isGuest() && ['dashboard', 'mybooks', 'mylist', 'add', 'admin', 'sort', 'tags', 'copies', 'discover', 'devices', 'series', 'read', 'movies', 'watch', 'downloads', 'watchlist'].includes(page)) page = 'library';
   if (!appState.series && (page === 'series' || page === 'read')) page = 'library';
   if (['admin', 'sort', 'tags', 'copies', 'details', 'rules', 'fix'].includes(page) && !isAdmin()) page = 'home';
   // a link or bookmark to a section this person does not see goes home rather than to a page of set-up notes
@@ -453,7 +482,7 @@ async function route() {
   const section = page === 'profiles' ? 'profiles' : (PAGE_SECTION[page] || 'books');
   document.body.dataset.page = page;  // the stylesheet keeps some decoration for Home only
   let tab = { library: 'library', book: 'library', shelf: 'library', series: 'library', read: 'library', dashboard: 'dashboard',
-      mybooks: 'dashboard', devices: 'dashboard', discover: 'discover', tabletop: 'library' }[page];
+      mybooks: 'dashboard', mylist: 'dashboard', devices: 'dashboard', discover: 'discover', tabletop: 'library', add: 'library' }[page];
   if (section === 'admin') tab = { sort: 'sort', tags: 'tags', copies: 'copies', details: 'details', rules: 'details', fix: 'details' }[page]
     || (parts[1] === 'books' ? 'books' : 'hub');
   if (section === 'movies') tab = parts[1] === 'search' ? 'search' : parts[1] === 'foryou' ? 'foryou' : 'watch';
@@ -464,12 +493,12 @@ async function route() {
   if (appState.look.transition && moved && !bookOpening) SetPieces.transition();
   lastHash = location.hash;
   // A new screen starts at the top, not wherever the last one was scrolled to.
-  if (moved) window.scrollTo(0, 0);
+  if (moved) { window.scrollTo(0, 0); clearErrorToast(); flushRemoval(); }
   setMain(el('p', { class: 'small dim', role: 'status', text: 'Loading…' }));
   if (moved) focusWanted = null;  // a new screen: the link pressed on the last one is not looked for on this one
   const pages = { home: pageHome, movies: pageMovies, watch: pageWatch, downloads: pageDownloads, shelf: pageShelf, passwords: pagePasswords, photos: pageSoon, files: pageSoon, profiles: pageProfiles, library: pageLibrary, book: pageBook,
     dashboard: pageDashboard, admin: parts[1] === 'books' ? pageBooksAdmin : pageHubAdmin, sort: pageSort, tags: pageTags, copies: pageCopies, details: pageDetails, rules: pageRules, fix: pageFix, watchlist: pageWatchlist,
-    discover: pageDiscover, devices: pageDevices, series: pageSeries, read: pageRead, mybooks: pageMyBooks, tabletop: pageTabletop };
+    discover: pageDiscover, devices: pageDevices, series: pageSeries, read: pageRead, mybooks: pageMyBooks, mylist: pageMyBooks, tabletop: pageTabletop, add: pageAddBook };
   const gen = routeGen;
   try { await (pages[page] || pageLibrary)(page === 'admin' ? parts[2] : parts[1], parts[2]); } catch (err) { if (!(err instanceof Stale)) pageFailed(err); }
   // The link that was used has been redrawn, so keyboard and screen reader users would be left at the top of
@@ -2288,7 +2317,7 @@ function devicesBox(profileId) {
       }
       if (dev.kind === 'readest' || dev.kind === 'koreader') {
         return [el('span', { class: 'small dim',
-            text: 'In the app, add a catalogue (OPDS) with address ' + location.origin + '/opds · user name ' + who + ' · the sync password. "My books" there lists the books chosen for ' + (mine ? 'you' : who) + '.' }),
+            text: 'In the app, add a catalogue (OPDS) with address ' + location.origin + '/opds · user name ' + who + ' · the sync password. "My list" there lists the books chosen for ' + (mine ? 'you' : who) + '.' }),
           el('span', { class: 'small dim', text: 'Reading position: KOReader sync server ' + location.origin + '/kosync, same name and password.' }),
           data.profile.sync_ready ? null : el('span', { class: 'small warn', text: mine ? 'Set a sync password above first.' : who + ' has no sync password yet. It is set in their own settings.' })];
       }
@@ -2304,7 +2333,7 @@ function devicesBox(profileId) {
           dev.kind === 'kindle' ? el('button', { class: 'chip', type: 'button', 'aria-pressed': String(dev.auto_send),
               'aria-label': 'Send new books to ' + dev.name + ' automatically', text: dev.auto_send ? 'Sends automatically' : 'Send automatically: off',
               onclick: () => change(dev.id, { auto_send: !dev.auto_send },
-              dev.auto_send ? 'Books will only be sent when you press Send.' : 'Books added to My books will be sent straight away.') }) : null,
+              dev.auto_send ? 'Books will only be sent when you press Send.' : 'Books added to My list will be sent straight away.') }) : null,
           dev.link ? el('a', { class: 'btn', href: dev.link, target: '_blank', rel: 'noopener', 'aria-label': 'Open ' + dev.name + ' in a new tab', text: 'Open' }) : null,
           el('button', { class: 'btn', type: 'button', text: 'Change', 'aria-label': 'Change ' + dev.name, onclick: () => { editing = dev; draw(); } }),
           el('button', { class: 'btn danger', type: 'button', text: 'Remove', 'aria-label': 'Remove ' + dev.name, onclick: async () => {
@@ -2319,7 +2348,7 @@ function devicesBox(profileId) {
     const link = el('input', { type: 'url', value: editing ? editing.custom_link : '', placeholder: 'https://' });
     const auto = el('input', { type: 'checkbox', checked: editing ? editing.auto_send : true });
     const addressField = field('Send-to-Kindle email address', address);
-    const autoField = el('label', { class: 'check' }, auto, 'Send books automatically when they are added to My books');
+    const autoField = el('label', { class: 'check' }, auto, 'Send books automatically when they are added to My list');
     const showKindle = () => { addressField.hidden = autoField.hidden = kind.value !== 'kindle'; };
     kind.addEventListener('change', showKindle);
     showKindle();
@@ -2358,7 +2387,11 @@ async function pageDevices(id) {
 
 // --------------------------------------------------------------- library
 
-function coverUrl(book) { return '/api/books/' + book.id + '/cover' + (book.cover_v ? '?v=' + encodeURIComponent(book.cover_v) : ''); }
+// A library book's cover goes by its number; a book the library has no copy of (a Kindle book) by its key.
+function coverUrl(book) {
+  if (!book.id) return '/api/covers/outside?' + qs({ key: book.key, v: book.cover_v || '' });
+  return '/api/books/' + book.id + '/cover' + (book.cover_v ? '?v=' + encodeURIComponent(book.cover_v) : '');
+}
 
 // Choosing a different cover for a book. The picture is kept in Family Hub; the library is not changed.
 function coverBox(book, again) {
@@ -2375,7 +2408,7 @@ function coverBox(book, again) {
           style: 'padding:2px', 'aria-label': 'Use cover ' + (index + 1) + ': ' + option.label, title: option.label,
         onclick: () => api('POST', url, { url: option.url }).then(() => done('Cover changed.')).catch(oops) },
         el('img', { src: '/api/covers/preview?' + qs({ url: option.url.replace('-L.jpg', '-M.jpg') }), alt: '', loading: 'lazy',
-            style: 'width:86px;height:129px;object-fit:cover;border-radius:4px;display:block' })))
+            class: 'cover-choice' })))
         : [el('span', { class: 'small dim', text: 'Open Library has no cover for a book with this title and author.' })]));
     } catch (err) { fill(found, el('span', { class: 'small bad', text: err.message })); }
     look.disabled = false;
@@ -2404,15 +2437,8 @@ function goodreadsLink(book) {
       rel: 'noopener', 'aria-label': 'View ' + book.title + ' on Goodreads', text: 'View on Goodreads' });
 }
 
-// The rating on a card: this person's own, and what readers at large gave it.
+// What readers at large gave a book.
 function readersText(readers) { return readers.rating.toFixed(1) + ' of 5 on ' + readers.source + (readers.count ? ' (' + plural(readers.count, 'rating') + ')' : ''); }
-function ratingLine(book) {
-  const mine = !isGuest() && book.rating ? 'My rating: ' + book.rating + ' of 5' : '';
-  const theirs = book.readers ? 'Readers: ' + readersText(book.readers) : '';
-  if (!mine && !theirs) return null;
-  return el('div', { class: 'small' }, mine ? el('div', { text: mine }) : null, theirs ? el('div', { class: 'dim', text: '★ ' + theirs }) : null);
-}
-
 // A cover with no picture is drawn as a jacket: its frame, its title and author, and a faint pattern for its kind.
 const KIND_KEY = { Fiction: 'fiction', 'Non-fiction': 'nonfiction', 'Graphic novel': 'graphic', Tabletop: 'tabletop' };
 const jacket = (book) => (book.has_cover ? {} : { 'data-kind': KIND_KEY[book.kind] || 'other' });
@@ -2436,12 +2462,14 @@ function bookCard(book, onChange, opts) {
   const genre = allTags.slice(0, 3).join(' · ');
   const moreTags = allTags.length - 3;
   let status = 'Not started';
-  if (book.status === 'reading') status = Math.round(book.percent) + '%' + (book.device ? ' · on ' + book.device : '') + (book.in_library ? '' : ' · reading');
-  if (book.status === 'finished') status = 'Finished ' + niceDate(book.finished);
-  if (book.status === 'dnf') status = 'Not finished';
+  if (book.status === 'reading') status = (book.percent ? 'Reading · ' + Math.round(book.percent) + '%' : 'Reading') + (book.device ? ' · on ' + book.device : '');
+  // a card is narrow: this year's dates go without the year
+  const shortDate = (iso) => (iso && iso.slice(0, 4) === String(new Date().getFullYear()) ? niceDate(iso).replace(/\s+\d{4}$/, '') : niceDate(iso));
+  if (book.status === 'finished') status = 'Finished ' + shortDate(book.finished);
+  if (book.status === 'dnf') status = 'Gave up';
   // The library has a copy now: "On Kindle only" gives way to a quiet note of where it came from.
   if (book.in_library && book.kindle && !isGuest()) status = 'From Kindle · ' + status;
-  let action = el('div', { class: 'small dim', text: 'Read outside the library' });
+  let action = el('div', { class: 'small dim', text: 'Not on the server' });
   if (book.kindle) {
     action = el('div', { class: 'stack gap6' }, el('strong', { class: 'small', text: 'On Kindle only' }),
       appState.me.can_request || isAdmin() ? el('a', { class: 'small', href: '#/discover/' + encodeURIComponent(findQuery(book)),
@@ -2449,10 +2477,17 @@ function bookCard(book, onChange, opts) {
   }
   if (book.in_library) {
     const bestFormat = book.formats.includes('EPUB') ? 'EPUB' : book.formats[0];
-    action = bestFormat ? el('a', { class: 'btn sm', href: '/api/books/' + book.id + '/download/' + bestFormat,
+    action = bestFormat ? el('a', { class: 'small', href: '/api/books/' + book.id + '/download/' + bestFormat,
         'aria-label': 'Download ' + bestFormat + ': ' + book.title, text: 'Download ' + bestFormat })
       : el('div', { class: 'small dim', text: 'No file in the library' });
   }
+  // One line for where I am with it and what I thought of it; what readers at large gave it follows, quieter.
+  const stars = !isGuest() && book.rating ? ' · ' + book.rating + '/5' : '';
+  const starsSaid = !isGuest() && book.rating ? ', my rating ' + book.rating + ' of 5' : '';
+  const readers = book.readers ? 'Readers: ' + readersText(book.readers) : '';
+  const listed = book.in_library && !isGuest() ? (book.on_shelf ? el('div', { class: 'small ok', text: 'On my list' })
+    : el('button', { class: 'btn sm', type: 'button', 'aria-label': 'Add to my list: ' + book.title, text: 'Add to my list',
+        onclick: () => setShelf(book.id, true).then(onChange).catch(oops) })) : null;
   // Fixed lines (see .book in app.css), so the buttons line up along a row of cards.
   return el('div', { class: 'book' }, cover,
     el('div', { class: 'card-title', title: book.title, text: book.title }),
@@ -2460,17 +2495,14 @@ function bookCard(book, onChange, opts) {
     el('div', { class: 'card-tags', title: allTags.join(' · ') }, genre ? el('span', { class: 'lab', text: genre }) : null,
       moreTags > 0 ? el('span', { class: 'more', 'aria-label': moreTags + ' more tags', text: '+' + moreTags }) : null),
     book.why && book.why.length ? el('div', { class: 'small card-line', title: book.why.join(', '), text: 'Because: ' + book.why.join(', ') }) : null,
-    isGuest() ? null : el('div', { class: 'small card-line', title: status, text: status }),
-    el('div', { class: 'card-rating' }, ratingLine(book)),
+    isGuest() ? null : el('div', { class: 'small card-line', title: status + starsSaid, 'aria-label': status + starsSaid, text: status + stars }),
+    readers ? el('div', { class: 'small dim card-line', title: readers, text: readers }) : null,
     el('div', { class: 'card-foot' },
+      listed,
       action,
       book.goodreads_id ? goodreadsLink(book) : null,
-      book.editable && onChange ? el('div', { class: 'row gap8' },
-        el('button', { class: 'linkish', type: 'button', text: 'Edit', 'aria-label': 'Edit ' + book.title, onclick: () => editOutside(book, onChange) }),
-        el('button', { class: 'linkish', type: 'button', text: 'Remove', 'aria-label': 'Remove ' + book.title, onclick: () => removeOutside(book, onChange) })) : null,
-      book.in_library && !isGuest() ? (book.on_shelf ? el('div', { class: 'small ok', text: 'In my books ✓' })
-        : el('button', { class: 'btn sm', type: 'button', 'aria-label': 'Add to my books: ' + book.title, text: 'Add to my books',
-            onclick: () => setShelf(book.id, true).then(onChange).catch(oops) })) : null));
+      book.editable && onChange ? el('button', { class: 'linkish', type: 'button', text: 'Edit or remove', 'aria-label': 'Edit or remove ' + book.title,
+        onclick: (event) => editOutside(book, onChange, event.target.closest('.book')) }) : null));
 }
 
 // Volumes of one series in the library are shown as a single card, where the first one would have been.
@@ -2553,8 +2585,8 @@ function seriesButtons(item, href, onChange) {
       text: comics ? 'Download CBZ' : 'Download all (.zip)' });
   // One volume on my list brings the whole series to the reading app, so any one counts.
   const missing = item.volumes.filter((volume) => volume.in_library && !volume.on_shelf);
-  const mine = isGuest() ? null : item.volumes.some((volume) => volume.on_shelf) ? el('div', { class: 'small ok', text: 'In my books ✓' })
-    : el('button', { class: 'btn sm', type: 'button', 'aria-label': 'Add every volume of ' + item.series + ' to my books', text: 'Add to my books', onclick: async (ev) => {
+  const mine = isGuest() ? null : item.volumes.some((volume) => volume.on_shelf) ? el('div', { class: 'small ok', text: 'On my list' })
+    : el('button', { class: 'btn sm', type: 'button', 'aria-label': 'Add every volume of ' + item.series + ' to my list', text: 'Add to my list', onclick: async (ev) => {
       ev.currentTarget.disabled = true;
       try {
         for (const volume of missing) await api('POST', '/api/books/' + volume.id + '/shelf', { on: true });
@@ -2664,9 +2696,9 @@ function savedSection() { try { return localStorage.getItem(sectionKey()) === 'g
 //   +word  -word     must match / must not match;  not …  is the same as -
 //   a OR b           either will do;  "two words"  together, in order;  mag*  any ending
 const TERM_FIELDS = [['title', 'Title'], ['author', 'Author'], ['series', 'Series'], ['tag', 'Tag']];
-const TERM_LABEL = { title: 'Title', author: 'Author', series: 'Series', tag: 'Tag', epub: 'Genre', community: 'Community', family: 'Family', mine: 'Mine' };
+const TERM_LABEL = { title: 'Title', author: 'Author', series: 'Series', tag: 'Tag', epub: 'Book file', community: 'Community', family: 'Family', mine: 'Mine' };
 const SIGN_NEXT = { '+': '-', '-': 'or', or: '+' };
-const SIGN_TEXT = { '+': '+', '-': '−', or: '∨ or' };
+const SIGN_TEXT = { '+': '+', '-': '−', or: 'or' };
 const SIGN_SAY = { '+': 'must match', '-': 'must not match', or: 'one of the "or" terms will do' };
 
 // plain: "by" and "in" are read as the ordinary words they are in a title ("Stolen by an Alien").
@@ -2728,31 +2760,42 @@ function pageLibrary(section) {
     card.classList.add('picked');
     // said on the cover too, since on a phone the sentence above is scrolled out of sight
     card.querySelector('.coverwrap').append(el('span', { class: 'readnote going pick', 'aria-hidden': 'true', text: 'Picked for you' }));
-    card.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    if (viewMode !== 'shelf') card.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     pickBtn.textContent = 'Pick another';
     fill(pickNote, 'From the ' + plural(pickable.length, 'book') + ' here you have not started: ',
       el('a', { href: '#/book/' + book.id, text: book.title }), book.author ? ' by ' + book.author + '.' : '.');
   }
-  const orderRow = el('div', { class: 'tabs sm', role: 'radiogroup', 'aria-label': 'Order the books' });
-  const showRow = el('div', { class: 'tabs sm', role: 'radiogroup', 'aria-label': 'Which books to show' });
+  const picks = el('div', { class: 'lib-picks', id: 'lib-picks' });
+  // On a phone the menus fold behind one button, so covers reach the first screen; it says when they narrow the list.
+  const picksToggle = el('button', { class: 'btn sm lib-picks-toggle', type: 'button', 'aria-expanded': 'false', 'aria-controls': 'lib-picks', onclick: () => {
+    const open = picks.classList.toggle('open');
+    picksToggle.setAttribute('aria-expanded', String(open));
+  } });
+  function markPicks() {
+    const narrowing = [showNow() !== 'all', statusNow() !== 'any'];
+    [...picks.querySelectorAll('.pick')].slice(1).forEach((menu, index) => menu.classList.toggle('on', !!narrowing[index]));
+    const count = narrowing.filter(Boolean).length;
+    fill(picksToggle, 'Sort and filter', count ? el('span', { class: 'n', text: count + ' on' }) : null);
+  }
+  const tagCount = el('p', { class: 'small tag-count', role: 'status' });
   const sectionRow = el('div', { class: 'tabs', role: 'group', 'aria-label': 'Part of the library' });
   const tabRow = el('div', { class: 'tabs sm', role: 'group', 'aria-label': 'Kind of book' });
   const modes = el('div', { class: 'toggles', role: 'group', 'aria-label': 'Where plain words are looked for' });
   const chipsRow = el('div', { class: 'terms', 'aria-label': 'Search terms', role: 'list' });
   const suggest = el('div', { class: 'terms suggest', role: 'group', 'aria-label': 'Tags that match what you are typing' });
   const moreTags = el('div', { class: 'row' });
-  // The tag list is folded away unless asked for (remembered), so the books come first; typing still shows the tags that match.
+  // The tag list is folded away unless asked for (remembered), so the books come first.
   let tagsOpen = recall('tags-open', false);
-  const tagsBox = el('div', { class: 'stack gap10', id: 'lib-tags', hidden: !tagsOpen }, suggest, moreTags);
-  const colourKey = el('p', { class: 'small dim colour-key' }, el('span', { text: 'Colours:' }),
-    ['title', 'author', 'series', 'epub', 'community', 'family', 'mine'].map((dotKey) => el('span', {}, el('span', { class: 'dot',
-        'data-k': dotKey, 'aria-hidden': 'true' }), ' ' + (dotKey === 'epub' ? 'Book file' : TERM_LABEL[dotKey]))));
+  // What the dots mean, right under the tags that wear them.
+  const colourKey = el('p', { class: 'small dim colour-key' }, el('span', { text: 'A dot shows where a tag comes from:' }),
+    ['epub', 'community', 'family', 'mine'].map((dotKey) => el('span', {}, el('span', { class: 'dot',
+        'data-k': dotKey, 'aria-hidden': 'true' }), ' ' + TERM_LABEL[dotKey])));
   const seriesBox = el('div', { class: 'stack' });
   const gamesLink = el('a', { class: 'btn sm', href: '#/tabletop', hidden: true, text: 'Game books by game' });
   const bookKinds = () => appState.kinds.filter((kind) => kind !== GRAPHIC);
   let states = {};  // series on my list (lower-case name) -> where its book for the reading app stands
 
-  // The query is built first (typed words, picked tags, signs) and only run when Search is pressed.
+  // Typed words wait for Enter or Search; picking a tag, changing a term or taking one away shows its books at once.
   let ran = [];
   const terms = () => ran;
   const sent = (term) => ({ fields: term.fields, value: term.value, source: term.source, sign: term.sign, phrase: term.phrase });
@@ -2783,13 +2826,15 @@ function pageLibrary(section) {
   };
   // A term changed by hand is no longer what was typed: it and the ones typed with it stay as they are.
   const settle = (term) => { if (term.from) view.chips.filter((other) => other.from === term.from).forEach((other) => { other.op = false; other.from = ''; }); };
-  const showNow = () => (isGuest() ? 'all' : recall('show', 'all'));
+  // Which books (where they are) and how far I am with them: two separate choices. 'dnf' is from when they were one.
+  const showNow = () => { const show = isGuest() ? 'all' : recall('show', 'all'); return show === 'dnf' ? 'all' : show; };
+  const statusNow = () => (isGuest() ? 'any' : recall('status', recall('show', 'all') === 'dnf' ? 'dnf' : 'any'));
   async function loadBooks() {
     const tab = tabOf();
     const kinds = kindsNow();
     const all = terms();
     const plain = asWords(all);
-    const data = await api('GET', '/api/books?' + qs(Object.assign({ kinds: kinds.join(','), terms: JSON.stringify(all.map(sent)), feed: 1, filter: showNow() },
+    const data = await api('GET', '/api/books?' + qs(Object.assign({ kinds: kinds.join(','), terms: JSON.stringify(all.map(sent)), feed: 1, filter: showNow(), status: statusNow() },
       plain ? { plain: JSON.stringify(plain.map(sent)) } : {})));
     if (data.plain_used) {  // a title or author has those words: the terms on screen say what was looked for
       view.chips = plain; ran = plain.map((picked) => Object.assign({}, picked));
@@ -2806,26 +2851,42 @@ function pageLibrary(section) {
     pickable = shown.map((item, index) => [item, grid.children[index]])
       .filter(([item]) => !item.volumes && !item.game_group && !item.chapter_series && item.in_library && item.status !== 'finished' && item.status !== 'reading');
     picked = null;
-    pickBtn.hidden = pickable.length < 2 || viewMode === 'shelf';
+    pickBtn.hidden = pickable.length < 2;
     drawShelf(shown);
     pickBtn.textContent = 'Pick one for me';
     pickNote.textContent = '';
     const stacks = shown.filter((item) => item.volumes || item.game_group).length;
     const followed = shown.filter((item) => item.chapter_series).length;
     const books = shown.reduce((total, item) => total + (item.volumes ? item.volumes.length : item.game_group ? item.items.length : item.chapter_series ? 0 : 1), 0);
-    count.textContent = !books && !followed ? (all.length ? 'Nothing matches. Take a term away, or switch one from + to "or".' : !appState.library_available ? '' : 'Nothing here yet.')
-      : plural(books, 'book') + (stacks ? ' · ' + plural(stacks, 'series',
+    fill(tagCount, all.length ? el('span', { text: plural(books, 'book') + ' with these terms.' }) : null,
+      all.length && books ? el('button', { class: 'linkish', type: 'button', text: 'See them', onclick: () => { grid.scrollIntoView({ block: 'start' }); grid.focus({ preventScroll: true }); } }) : null);
+    const narrowed = showNow() !== 'all' || statusNow() !== 'any';
+    if (!books && !followed) {
+      // Nothing to show: say why in plain words, and offer the way back.
+      const meant = data.did_you_mean;
+      fill(count, all.length ? 'No book matches this search.' + (meant ? '' : ' Check the spelling, or take a term away.')
+          : narrowed ? 'No books fit what is chosen under ' + [showNow() !== 'all' ? 'Show' : '', statusNow() !== 'any' ? 'Progress' : ''].filter(Boolean).join(' and ') + '.' : !appState.library_available ? '' : 'Nothing here yet.',
+        all.length && meant ? el('button', { class: 'btn sm pri', type: 'button', text: 'Search for ' + meant + ' instead', onclick: () => {
+          view.chips = [{ fields: view.fields.slice(), value: meant, source: null, sign: '+', phrase: meant.includes(' ') }]; apply();
+        } }) : null,
+        all.length || narrowed ? el('button', { class: 'btn sm', type: 'button', text: all.length ? 'Clear the search' : 'Show everything', onclick: () => {
+          if (all.length) { view.chips = []; apply(); } else { remember('show', 'all'); remember('status', 'any'); draw(); }
+        } }) : null);
+    } else {
+      count.textContent = plural(books, 'book') + (stacks ? ' · ' + plural(stacks, 'series',
           'series') + ' shown as one card each' : '') + (followed ? ' · ' + plural(followed, 'series',
-          'series') + ' followed chapter by chapter' : '') + (data.hidden ? ' · ' + plural(data.hidden, 'book') + ' you hid (Refine to change)' : '');
+          'series') + ' followed chapter by chapter' : '') + (data.hidden ? ' · ' + plural(data.hidden, 'book') + ' you hid (Tags and options to change)' : '');
+    }
   }
   const searchBtn = el('button', { class: 'btn pri', type: 'button', text: 'Search', onclick: () => run() });
-  const waiting = el('span', { class: 'small', role: 'status' });
-  // Something in the query changed since the last search: say so, and point at the button.
-  const reload = () => {
-    const same = JSON.stringify(view.chips.map(sent)) === JSON.stringify(ran.map(sent)) && !view.draft.trim();
-    waiting.textContent = same ? '' : 'Press Search to see the books for this search.';
-    searchBtn.classList.toggle('attn', !same);
-  };
+  // Words typed but not yet searched for: point at the button (the dashed term under the box says "Enter to search").
+  const reload = () => searchBtn.classList.toggle('attn', !!view.draft.trim());
+  // The terms changed by a click: show their books straight away. What is being typed stays in the box.
+  function apply() {
+    ran = view.chips.map((picked) => Object.assign({}, picked));
+    drawChips(); reload(); showSuggestions();
+    loadBooks().catch(oops);
+  }
   function run() {
     const add = parseSearch(view.draft, view.fields);
     view.draft = ''; box.value = '';
@@ -2845,17 +2906,17 @@ function pageLibrary(section) {
       term.draft ? el('span', { class: 'sign', 'aria-hidden': 'true', text: SIGN_TEXT[term.sign] })
         : el('button', { class: 'sign', type: 'button', text: SIGN_TEXT[term.sign],
             'aria-label': say + ' ' + SIGN_SAY[term.sign] + '. Change it',
-            onclick: () => { settle(term); term.sign = SIGN_NEXT[term.sign]; drawChips(); reload(); showSuggestions(); } }),
-      dots,
+            onclick: () => { settle(term); term.sign = SIGN_NEXT[term.sign]; apply(); } }),
+      term.fields.length === 1 && term.fields[0] === 'tag' ? dots : null,
       el('span', { class: 'val', text: term.phrase ? '"' + term.value + '"' : term.value }),
-      term.draft ? el('span', { class: 'small dim', style: 'padding-right:8px', text: 'Enter to search' })
-        : el('button', { class: 'x', type: 'button', text: '×', 'aria-label': 'Take away ' + say, onclick: () => { settle(term); view.chips.splice(index, 1); drawChips(); reload(); showSuggestions(); } }));
+      term.draft ? el('span', { class: 'small dim hint', text: 'Enter to search' })
+        : el('button', { class: 'x', type: 'button', text: '×', 'aria-label': 'Take away ' + say, onclick: () => { settle(term); view.chips.splice(index, 1); apply(); } }));
   }
   function drawChips() {
     const drafts = parseSearch(view.draft, view.fields).map((term) => Object.assign(term, { draft: true }));
     chipsRow.hidden = !view.chips.length && !drafts.length;
     fill(chipsRow, ...view.chips.map(chip), ...drafts.map((draft) => chip(draft, -1)),
-      view.chips.length ? el('button', { class: 'btn sm', type: 'button', text: 'Clear all', onclick: () => { view.chips = []; drawChips(); reload(); showSuggestions(); } }) : null);
+      view.chips.length ? el('button', { class: 'btn sm', type: 'button', text: 'Clear all', onclick: () => { view.chips = []; apply(); } }) : null);
   }
 
   // A tag typed after "in" gets the colour of where the library has it, when it has it.
@@ -2873,10 +2934,10 @@ function pageLibrary(section) {
   let addSign = '+', showAll = false;
   const TOP_TAGS = 16;
   const signRow = el('div', { class: 'tabs sm', role: 'radiogroup', 'aria-label': 'How a tag you click counts' });
-  const drawSigns = () => fill(signRow,
-    ...[['+', '+ Must have'], ['-', '− Must not have'], ['or', '∨ Any of these']].map(([key, label]) => el('button', {
+  const drawSigns = () => { fill(signRow,
+    ...[['+', 'Must have'], ['-', 'Must not have'], ['or', 'Any of these']].map(([key, label]) => el('button', {
       type: 'button', role: 'radio', 'aria-checked': String(addSign === key), text: label,
-      onclick: () => { addSign = key; drawSigns(); } })));
+      onclick: () => { addSign = key; drawSigns(); } }))); roving(signRow); };
   // a tag with others under it is drawn in one box with them: Pathfinder [1e] [2e]
   const nestBox = (group, picks) => (picks.length > 1 ? el('span', { class: 'tagnest', role: 'group', 'aria-label': group[0].tag + ' and the tags under it' }, picks) : picks[0]);
   const showSuggestions = debounce(async () => {
@@ -2886,7 +2947,6 @@ function pageLibrary(section) {
     let data;
     try { data = await api('GET', '/api/tags?' + qs(Object.assign({ kinds: kindsNow().join(','), merged: 1 }, typing ? { q: last } : {}))); } catch (err) { fill(suggest); return; }
     const chosen = (tag) => view.chips.findIndex((picked) => picked.fields.length === 1 && picked.fields[0] === 'tag' && picked.value.toLowerCase() === tag.tag.toLowerCase());
-    tagsBox.hidden = !tagsOpen;  // typing a title does not bring up a wall of tags: they come when Tags is pressed
     const list = data.tags.slice(0, typing || showAll ? 120 : TOP_TAGS);
     suggest.classList.toggle('all', typing || showAll);
     fill(suggest, ...(list.length ? nestTags(list).map((group) => nestBox(group, group.map((entry) => {
@@ -2902,7 +2962,7 @@ function pageLibrary(section) {
             if (typing) { view.draft = view.draft.slice(0, view.draft.length - last.length).replace(/\b(?:in|by)\s*$/i, '').trim(); box.value = view.draft; }
             view.chips.push({ fields: ['tag'], value: entry.tag, sources: entry.sources, sign: addSign, phrase: false });
           }
-          drawChips(); reload(); showSuggestions();
+          apply();
         } }, term ? el('span', { class: 'sg', text: SIGN_TEXT[term.sign] }) : null,
         dots, el('span', { class: 'val', text: entry.label }), el('span', { class: 'n', text: entry.count }));
     }))) : [el('span', { class: 'small dim', text: typing ? 'No tags match "' + last + '".' : 'No tags yet.' })]));
@@ -2911,7 +2971,7 @@ function pageLibrary(section) {
         onclick: () => { showAll = !showAll; showSuggestions(); } }) : null);
   }, 200);
 
-  const box = el('input', { type: 'search', placeholder: 'A title or an author. Also: by Le Guin · cafe in science fiction · dragon OR wyvern · -horror',
+  const box = el('input', { type: 'search', placeholder: 'Title, author or tag', 'aria-label': 'Search the library',
     'aria-describedby': 'search-help',
     oninput: (event) => { view.draft = event.target.value; drawChips(); reload(); showSuggestions(); },
     onkeydown: (event) => { if (event.key === 'Enter') { event.preventDefault(); run(); } } });
@@ -2934,14 +2994,13 @@ function pageLibrary(section) {
       remember('search-fields', view.fields);
       draw();
     } }, el('span', { class: 'dot', 'data-k': key, 'aria-hidden': 'true' }), label)));
-    const order = recall('order', 'title');
-    fill(orderRow, ...[['added', 'Last added'], ['title', 'Title A–Z'], ['author', 'Author A–Z']].map(([key, label]) => el('button', {
-      type: 'button', role: 'radio', 'aria-checked': String(order === key), text: label,
-      onclick: () => { remember('order', key); draw(); } })));
-    const show = showNow();
-    fill(showRow, ...[['all', 'Everything'], ['library', 'On the server'], ['outside', 'Read elsewhere'], ['kindle', 'Kindle'], ['dnf', 'Not finished']].map(([key, label]) => el('button', {
-      type: 'button', role: 'radio', 'aria-checked': String(show === key), text: label,
-      onclick: () => { remember('show', key); draw(); } })));
+    fill(picks,
+      pick('Sort', [['title', 'Title A–Z'], ['author', 'Author A–Z'], ['added', 'Last added']], recall('order', 'title'), (key) => { remember('order', key); loadBooks().catch(oops); }),
+      isGuest() ? null : pick('Show', [['all', 'Every book'], ['library', 'On the server'], ['outside', 'Read elsewhere'], ['kindle', 'On Kindle']],
+        showNow(), (key) => { remember('show', key); markPicks(); loadBooks().catch(oops); }),
+      isGuest() ? null : pick('Progress', [['any', 'Any'], ['unread', 'Not started'], ['reading', 'Reading'], ['read', 'Finished'], ['dnf', 'Gave up']],
+        statusNow(), (key) => { remember('status', key); markPicks(); loadBooks().catch(oops); }));
+    markPicks();
     fill(seriesBox, ...(view.section === 'graphic' ? [seriesShelf()] : []));
     seriesBox.hidden = !seriesBox.childElementCount;  // empty, it would still add a gap above the search
     drawChips();
@@ -2949,59 +3008,54 @@ function pageLibrary(section) {
     loadBooks().catch(oops);
   }
 
-  // Where to look, how picked tags count, the colour key and typing help: open when wanted, and remembered.
-  const refine = el('div', { class: 'stack gap10 refine', id: 'lib-refine', hidden: !recall('refine', false) },
-    el('div', { class: 'lib-opt' }, el('span', { class: 'lab', text: 'Look in' }), modes),
-    el('div', { class: 'lib-opt' }, el('span', { class: 'lab', text: 'Add tags as' }), signRow),
-    isGuest() ? null : hiddenFeedBox(() => loadBooks().catch(oops)),
-    colourKey,
-    el('details', { class: 'small dim' }, el('summary', { text: 'How to type a search' }),
-      el('p', { id: 'search-help',
-          text: 'Type a title or an author and press Enter or Search. Words are looked for in titles and authors first. Pick tags, choosing first whether they must be there, must not, or any of them will do. When typing: "by" an author, "in" a tag, + must match, - or "not" must not, OR for either, quotes keep words together, * for any ending. Click a term\'s sign to switch it between +, − and "or".' })));
-  const refineToggle = el('button', { class: 'btn sm', type: 'button', 'aria-expanded': String(!refine.hidden), 'aria-controls': 'lib-refine',
-    text: refine.hidden ? 'Refine' : 'Hide refine', onclick: () => {
-      refine.hidden = !refine.hidden; remember('refine', !refine.hidden);
-      refineToggle.setAttribute('aria-expanded', String(!refine.hidden)); refineToggle.textContent = refine.hidden ? 'Refine' : 'Hide refine';
-    } });
-
-  const tagsToggle = el('button', { class: 'btn sm', type: 'button', 'aria-expanded': String(tagsOpen), 'aria-controls': 'lib-tags',
-    text: tagsOpen ? 'Hide tags' : 'Tags', onclick: () => {
+  // Tags and options: the tags to pick from and how a picked one counts, then the rarely changed things
+  // (where plain words are looked for, what I keep out of my library, how to type a search). Open when wanted, remembered.
+  const tagsBox = el('section', { class: 'panel cut stack lib-tags', id: 'lib-tags', 'aria-label': 'Tags and search options', hidden: !tagsOpen },
+    el('div', { class: 'lib-opt' }, el('span', { class: 'lab', text: 'A tag you pick' }), signRow),
+    suggest, moreTags, tagCount, colourKey,
+    el('details', { class: 'lib-more' }, el('summary', { text: 'Search options' }),
+      el('div', { class: 'stack gap10' },
+        el('div', { class: 'lib-opt' }, el('span', { class: 'lab', text: 'Look for words in' }), modes),
+        isGuest() ? null : hiddenFeedBox(() => loadBooks().catch(oops)),
+        el('p', { class: 'small dim', id: 'search-help',
+            text: 'Type a title or an author and press Enter. Words are looked for in titles and authors first. When typing: "by" an author, "in" a tag, + must match, - or "not" must not, OR for either, quotes keep words together, * for any ending. Click the sign in front of a term to switch it between +, − and "or".' }))));
+  const tagsToggle = el('button', { class: 'btn', type: 'button', 'aria-expanded': String(tagsOpen), 'aria-controls': 'lib-tags',
+    'aria-label': 'Tags and options', onclick: () => {
       tagsOpen = !tagsOpen; remember('tags-open', tagsOpen);
-      tagsToggle.setAttribute('aria-expanded', String(tagsOpen)); tagsToggle.textContent = tagsOpen ? 'Hide tags' : 'Tags';
+      tagsToggle.setAttribute('aria-expanded', String(tagsOpen));
+      tagsBox.hidden = !tagsOpen;
       showSuggestions();
-    } });
+    } }, 'Tags', el('span', { class: 'wide-only', text: 'and options' }));
   // Covers or Shelf: the same books, as a grid of covers or as spines standing on planks (remembered).
   let viewMode = recall('view', 'covers');
   const shelfView = el('div', { class: 'libshelf', hidden: viewMode !== 'shelf' });
   const viewSwitch = el('div', { class: 'tabs sm', role: 'radiogroup', 'aria-label': 'Show the books as' });
-  const drawSwitch = () => fill(viewSwitch, ...[['covers', 'Covers'], ['shelf', 'Shelf']].map(([key, label]) => el('button', { type: 'button', role: 'radio',
+  const drawSwitch = () => { fill(viewSwitch, ...[['covers', 'Covers'], ['shelf', 'Shelf']].map(([key, label]) => el('button', { type: 'button', role: 'radio',
     'aria-checked': String(viewMode === key), text: label, onclick: () => {
       viewMode = key; remember('view', key); drawSwitch();
       grid.hidden = key === 'shelf'; shelfView.hidden = key !== 'shelf';
       loadBooks().catch(oops);
-    } })));
+    } }))); roving(viewSwitch); };
   drawSwitch();
   grid.hidden = viewMode === 'shelf';
   function drawShelf(items) {
     if (viewMode !== 'shelf') { fill(shelfView); return; }
-    fill(shelfView, libraryShelf(items, recall('order', 'title')));
+    fill(shelfView, libraryShelf(items, recall('order', 'title'), () => loadBooks().catch(oops)),
+      el('p', { class: 'small dim', text: 'Longer books stand thicker. Striped spines are not on the server. Quieter spines you have read.' }));
   }
   // Keyboard users jump past the search to the books (a button: a #link would change the page).
   Object.assign(grid, { id: 'lib-results', tabIndex: -1 });
   grid.setAttribute('aria-label', 'Books');
   const skipToBooks = el('button', { class: 'skip', type: 'button', text: 'Skip to the books', onclick: () => grid.focus() });
   setMain(skipToBooks,
-    pageHead('Library',
-        isGuest() ? 'Browse and download. Nothing is tracked for guests.' : 'Every book: the ones on the home server, the ones you have read elsewhere and the ones the family has on Kindle. Add books to My books to have them on your devices.'),
+    el('div', { class: 'row between page-top' }, pageHead('Library',
+        isGuest() ? 'Browse and download. Nothing is tracked for guests.' : 'The family\'s books, with the ones you have read elsewhere and on Kindle.'),
+      isGuest() ? null : el('a', { class: 'btn', href: '#/add', text: 'Add a book' })),
     appState.library_available ? null : el('p', { class: 'bad', text: 'The book library could not be found. Check the CALIBRE_LIBRARY folder in the settings.' }),
     el('div', { class: 'lib-bar' }, sectionRow, tabRow, gamesLink),
-    el('section', { class: 'panel cut stack lib-search', 'aria-label': 'Search the library' },
-      el('div', { class: 'row end', style: 'flex-wrap:nowrap' }, field('Build your search', box, 'wide'), searchBtn),
-      el('div', { class: 'lib-tools' }, el('div', { class: 'lib-opt' }, el('span', { class: 'lab', text: 'Sort' }), orderRow),
-        isGuest() ? null : el('div', { class: 'lib-opt' }, el('span', { class: 'lab', text: 'Show' }), showRow),
-        el('div', { class: 'row gap8' }, tagsToggle, refineToggle)),
-      refine, chipsRow, tagsBox, waiting),
-    seriesBox, el('div', { class: 'row between lib-count' }, count, el('div', { class: 'row gap8' }, pickBtn, viewSwitch)), pickNote, grid, shelfView);
+    el('div', { class: 'lib-search', role: 'search' }, box, searchBtn, tagsToggle),
+    chipsRow, tagsBox,
+    seriesBox, el('div', { class: 'lib-count' }, count, el('div', { class: 'row gap8 lib-view' }, pickBtn, viewSwitch), picksToggle, picks), pickNote, grid, shelfView);
   draw();
   loadStates().then(() => loadBooks()).catch(() => { /* the badges are a nicety */ });
 }
@@ -3123,18 +3177,18 @@ function hiddenFeedBox(onChange) {
   const box = el('div', { class: 'lib-opt' });
   const choices = el('datalist', { id: 'hide-choices' });
   const input = el('input', { type: 'text', list: 'hide-choices', maxlength: 60, placeholder: 'A tag, or a role such as GM aid',
-    'aria-label': 'Tag or role to hide from my library', style: 'width:min(280px, 100%)' });
+    'aria-label': 'Tag or role to hide from my library', class: 'hide-in' });
   let names = [];
   const save = (next) => api('PUT', '/api/me/hidden', { hidden: next }).then((reply) => { names = reply.hidden; draw(); onChange(); }).catch(oops);
   const draw = () => fill(box, el('span', { class: 'lab', text: 'Hidden' }),
     el('div', { class: 'terms', role: 'list', 'aria-label': 'Hidden from my library' }, names.map((name) => el('span', { class: 'term', role: 'listitem' },
-      el('span', { class: 'val', style: 'padding-left:10px', text: name }),
+      el('span', { class: 'val lead', text: name }),
       el('button', { class: 'x', type: 'button', text: '×', 'aria-label': 'Show ' + name + ' in my library again', onclick: () => save(names.filter((other) => other !== name)) })))),
     el('form', { class: 'row', onsubmit: (event) => {
       event.preventDefault();
       const name = input.value.trim();
       if (name) { input.value = ''; save(names.concat(name)); }
-    } }, input, choices, el('button', { class: 'btn sm', type: 'submit', text: 'Hide' })),
+    } }, input, choices, el('button', { class: 'btn sm', type: 'submit', text: 'Hide from my library' })),
     el('span', { class: 'small dim', text: names.length ? 'Hidden books still turn up when you search, and under Game books.' : 'Nothing hidden. Hide a tag or a role to keep those books out of your library list.' }));
   api('GET', '/api/me/hidden').then((reply) => {
     names = reply.hidden;
@@ -3166,7 +3220,7 @@ async function pageTabletop(focusText) {
   // Inside an adventure path a part says its number where the author would be.
   const asPart = (book) => (book.role === 'Adventure' && book.game_index
     ? Object.assign({}, book, { author: 'Part ' + book.game_index + (book.author && book.author !== 'Unknown' ? ' · ' + book.author : '') }) : book);
-  // after "Add to my books" and the like: the same game and edition again, with that book's line open
+  // after "Add to my list" and the like: the same game and edition again, with that book's line open
   const refresh = async (key) => {
     const fresh = await api('GET', '/api/books?' + qs({ view: 'tabletop' }));
     books.splice(0, books.length, ...fresh.books);
@@ -3316,8 +3370,8 @@ function chapterCard(item, onChange) {
             text: 'CBZ · ' + item.file_parts + ' parts' }) : null,
       // As for a book: on my list, it goes to my reading app as one book with a chapter list.
       isGuest() ? el('a', { class: 'btn sm', href, text: 'Open the series' })
-        : item.on_shelf ? el('div', { class: 'small ok', text: 'In my books ✓' })
-        : el('button', { class: 'btn sm', type: 'button', 'aria-label': 'Add to my books: ' + item.title, text: 'Add to my books',
+        : item.on_shelf ? el('div', { class: 'small ok', text: 'On my list' })
+        : el('button', { class: 'btn sm', type: 'button', 'aria-label': 'Add to my list: ' + item.title, text: 'Add to my list',
           onclick: () => api('POST', '/api/series/' + item.series_id + '/mine',
               { on: true }).then(() => { toast('In your books: your reading app gets it as one book, with a chapter list.'); onChange(); }).catch(oops) })));
 }
@@ -3436,7 +3490,7 @@ function deleteSeriesWords(info) {
       + (info.files.length ? ', with the comic file' + (info.files.length > 1 ? 's' : '') + ' made from them' : '') : '',
     info.set_aside ? 'the ' + plural(info.set_aside, 'chapter') + ' of it set aside in needs-attention ' + (info.set_aside === 1 ? 'goes' : 'go') + ' too' : ''];
   const kept = info.also.map((other) => other.source || 'another site').join(' and ');
-  return 'Delete "' + info.title + '"' + (info.source ? ' from ' + info.source : '') + ' for good? ' + going.filter(Boolean).join(', ') + '. It comes out of everyone\'s My books. '
+  return 'Delete "' + info.title + '"' + (info.source ? ' from ' + info.source : '') + ' for good? ' + going.filter(Boolean).join(', ') + '. It comes out of everyone\'s My list. '
     + (kept ? 'The copy from ' + kept + ' stays, and what was read here is marked read there. ' : 'No other copy of it is followed, so it will be gone from the library. ')
     + 'This cannot be undone.';
 }
@@ -3479,7 +3533,7 @@ async function pageSeries(id) {
                 'chapter') + ' queued to download.'); again(); } catch (err) { oops(err); }
           } }),
           // Every kept chapter as one book in the reading app's catalogue, with a contents entry per chapter.
-          el('button', { class: 'btn', type: 'button', text: info.mine ? 'In my books ✓' : 'Add to my books', 'aria-pressed': String(!!info.mine),
+          el('button', { class: 'btn', type: 'button', text: info.mine ? 'On my list' : 'Add to my list', 'aria-pressed': String(!!info.mine),
             title: 'Your reading app (Readest) gets every kept chapter as one book, and a longer copy as new chapters arrive.', onclick: async () => {
               try { await api('POST', '/api/series/' + info.id + '/mine',
                   { on: !info.mine }); toast(info.mine ? 'Taken out of your books.' : 'In your books: your reading app gets it as one book, with a chapter list.'); again(); } catch (err) { oops(err); }
@@ -3677,8 +3731,8 @@ async function pageBook(id) {
     const shelfRow = el('div', { class: 'stack gap8' },
       el('div', { class: 'row' },
         el('button', { class: 'btn' + (book.shelf.on ? ' done' : ''), type: 'button', 'aria-pressed': String(book.shelf.on),
-            text: book.shelf.on ? 'In my books ✓' : 'Add to my books', onclick: () => setShelf(id, !book.shelf.on).then(again).catch(oops) }),
-        el('span', { class: 'small dim', text: book.shelf.on ? 'Listed under My books in your reading app.' : 'My books are the ones offered to your devices.' })),
+            text: book.shelf.on ? 'On my list' : 'Add to my list', onclick: () => setShelf(id, !book.shelf.on).then(again).catch(oops) }),
+        el('span', { class: 'small dim', text: book.shelf.on ? 'Listed under My list in your reading app.' : 'Your list is what your devices are offered.' })),
       book.shelf.devices.map((device) => deviceLine(device, id, again)));
     if (book.family_shelves && book.family_shelves.length) {
       familyPanel = el('section', { class: 'panel cut' }, head("Other people's books"),
@@ -3785,7 +3839,7 @@ function similarList(title, books) {
 
 // ------------------------------------------------------------- dashboard
 
-// The Personal / My books tabs, with Refresh: catch up now (new books, Hardcover, series for the reading app).
+// The Personal / My list tabs, with Refresh: catch up now (new books, Hardcover, series for the reading app).
 function dashTabs(active, reload) {
   const btn = el('button', { class: 'btn sm', type: 'button', text: 'Refresh', title: 'Look again for new books and reading, and get your series ready for your reading app', onclick: async () => {
     btn.disabled = true; btn.textContent = 'Refreshing…';
@@ -3800,32 +3854,29 @@ function dashTabs(active, reload) {
       await reload();
     } catch (err) { oops(err); } finally { btn.disabled = false; btn.textContent = 'Refresh'; }
   } });
-  return el('div', { class: 'row between', style: 'align-items:center' },
+  return el('div', { class: 'row between dash-top' },
     el('nav', { class: 'tabs', 'aria-label': 'Dashboard views' },
       el('a', { href: '#/dashboard', 'aria-current': active === 'me' ? 'page' : null, text: 'My reading' }),
-      el('a', { href: '#/mybooks', 'aria-current': active === 'mybooks' ? 'page' : null, text: 'My books' })),
-    btn);
+      el('a', { href: '#/mylist', 'aria-current': active === 'mybooks' ? 'page' : null, text: 'My list' })),
+    el('div', { class: 'row gap8' }, el('a', { class: 'btn sm', href: '#/add', text: 'Add a book' }), btn));
 }
-// Dashboard, My books: what is on my list and my devices, what I am reading, what I have finished.
+// Dashboard, My list: what is on my list and my devices, what I am reading, what I have finished.
 async function pageMyBooks() {
-  nameThePage('My books');
-  const [shelf, mine, reading, read] = await Promise.all([api('GET', '/api/me/shelf'), api('GET', '/api/books?filter=shelf'),
-    api('GET', '/api/books?filter=reading'), api('GET', '/api/books?filter=read')]);
+  nameThePage('My list');
+  const [shelf, mine] = await Promise.all([api('GET', '/api/me/shelf'), api('GET', '/api/books?filter=shelf')]);
   const again = () => pageMyBooks().catch(oops);
   const apps = shelf.devices.filter((device) => device.kind !== 'kindle').map((device) => device.name);
-  const finished = read.books.slice().sort((book, index) => String(index.finished || '').localeCompare(String(book.finished || '')));
-  const grid = (books) => el('div', { class: 'shelf' }, books.map((book) => bookCard(book, again, { plain: true })));
   const appBox = el('section', { class: 'panel cut', 'aria-label': 'For your reading app' });
   const comicsBox = el('section', { class: 'panel cut', 'aria-label': 'For your graphic novel app', hidden: true });
   setMain(
-    pageHead('My books', 'The books on your list, where each one stands on your devices, and what you are reading and have read.'),
+    pageHead('My list', 'The books you chose for your devices, and where each one stands on them.'),
     dashTabs('mybooks', () => pageMyBooks()),
     appBox,
     comicsBox,
     el('section', { class: 'panel cut' }, head('On my devices', el('a', { class: 'btn', href: '#/devices/' + appState.me.id, text: 'Add or change devices' })),
       shelf.devices.length ? null : el('p', { class: 'small dim', text: 'You have no devices yet. Add one and the books on your list are offered to it.' }),
       apps.length ? el('p', { class: 'small dim',
-          text: apps.join(' and ') + (apps.length === 1 ? ' fetches' : ' fetch') + ' these from the catalogue under My books. "For your reading app" above shows which ones have been downloaded.' }) : null,
+          text: apps.join(' and ') + (apps.length === 1 ? ' fetches' : ' fetch') + ' these from the catalogue under My list. "For your reading app" above shows which ones have been downloaded.' }) : null,
       mine.books.length ? el('div', { class: 'list' }, mine.books.map((book) => {
         const onShelf = shelf.books[book.id] || { devices: [] };
         return el('div', { class: 'row between' },
@@ -3833,12 +3884,8 @@ async function pageMyBooks() {
             el('span', { class: 'small dim', text: book.author + (onShelf.added ? ' · added ' + niceDate(onShelf.added) : '') })),
           el('div', { class: 'stack', style: 'gap:4px;flex:2' }, onShelf.devices.length ? onShelf.devices.map((device) => deviceLine(device, book.id, again)) : null),
           el('button', { class: 'btn', type: 'button', 'aria-label': 'Take off my list: ' + book.title, text: 'Take off my list', onclick: () => setShelf(book.id, false).then(again).catch(oops) }));
-      })) : el('p', { class: 'small dim', text: 'Nothing on your list yet. Press "Add to my books" under a book in the Library.' })),
-    el('section', { class: 'panel cut' }, head('Reading now'),
-      reading.books.length ? grid(reading.books) : el('p', { class: 'small dim', text: 'Nothing on the go right now.' })),
-    el('section', { class: 'panel cut' }, head('Finished'),
-      finished.length ? el('p', { class: 'small dim', text: plural(finished.length, 'book') + ', the most recent first.' }) : null,
-      finished.length ? grid(finished) : el('p', { class: 'small dim', text: 'Nothing finished yet.' })));
+      })) : el('p', { class: 'small dim', text: 'Nothing on your list yet. Press "Add to my list" under a book in the Library.' })),
+    el('p', { class: 'small dim' }, 'What you are reading and have finished is on ', el('a', { href: '#/dashboard', text: 'My reading' }), '.'));
   watchReadingApp(appBox);
   watchComicsApp(comicsBox);
 }
@@ -3937,7 +3984,7 @@ async function watchReadingApp(box) {
 }
 
 // On every page of a profile: a note while something on its list is being put together for the reading app.
-const makingNote = el('a', { class: 'making-note', href: '#/mybooks', 'aria-live': 'polite', hidden: true });
+const makingNote = el('a', { class: 'making-note', href: '#/mylist', 'aria-live': 'polite', hidden: true });
 async function checkMaking() {
   if (!appState || !appState.me || isGuest()) { makingNote.hidden = true; return; }
   try {
@@ -3961,15 +4008,6 @@ function tile(label, num, note, empty) {
     el('div', { class: 'small dim', text: empty }));
   return el('div', { class: 'tile cut' }, el('div', { class: 'lab', text: label }), el('div', { class: 'num glow', text: num }), el('div', { class: 'small dim', text: note || '' }));
 }
-function barList(title, rows, color) {
-  const max = Math.max(1, ...rows.map((row) => row[1]));
-  return el('section', { class: 'panel cut' }, el('h3', { text: title }),
-    rows.length ? rows.slice(0, 5).map(([name, count]) => el('div', { class: 'stack gap4' },
-      el('div', { class: 'row between' }, el('span', { text: name }), el('strong', { text: count })),
-      el('div', { class: 'meter', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.round(100 * count / max) + '%;background:' + color }))))
-      : el('p', { class: 'small dim', text: 'Nothing yet this year.' }));
-}
-
 // The year as a shelf: one spine per finished book, left to right in the order they were finished, a month's
 // bookend between months. Thicker spines for longer books; books read elsewhere carry the trend chart's stripes.
 function yearShelf(stats) {
@@ -3996,7 +4034,7 @@ function yearShelf(stats) {
     books.length ? el('div', { class: 'yearshelf', role: 'list', 'aria-label': 'Books finished in ' + stats.year + ', in order' },
       slots)
       : el('p', { class: 'small dim', text: 'Nothing on the shelf yet. Each book you finish this year stands here, in the order you finished them.' }),
-    books.length ? el('p', { class: 'small dim', text: 'Longer books stand thicker. Striped spines were read outside the family library.' }) : null);
+    books.length ? el('p', { class: 'small dim', text: 'Longer books stand thicker. Striped spines were read elsewhere.' }) : null);
 }
 
 // The year written out: the recap page (Dashboard, "Your year so far", and in December "Your <year> in books").
@@ -4026,7 +4064,7 @@ function pageRecap(base) {
 
 // The Library as a shelf: one spine per book (a series stands as one spine with its volume count), in the Library's
 // order, with a bookend at each new letter (or month, when newest first). Reading books carry a mark at how far.
-function libraryShelf(items, order) {
+function libraryShelf(items, order, onChange) {
   const surname = (author) => { const first = (author || '').split(/\s*(?:&|;| and )\s*/)[0].trim(); return first.includes(',') ? first : first.split(/\s+/).pop() || ''; };
   const sortTitle = (text) => (text || '').replace(/^(the|a|an)\s+/i, '');
   const books = items.filter((item) => !item.chapter_series && !item.game_group);
@@ -4051,6 +4089,8 @@ function libraryShelf(items, order) {
       + (reading ? ';--at:' + Math.max(4, Math.min(96, Math.round(item.percent || 0))) + '%' : '');
     const kids = [el('span', { class: 'spine-t', text: title + (item.volumes ? ' · ' + item.volumes.length : '') }), reading ? el('i', { class: 'spine-at', 'aria-hidden': 'true' }) : null];
     const spine = href ? el('a', { class: 'spine' + (finished ? ' read' : ''), href, style: look, title: label, 'aria-label': label }, kids)
+      : item.editable && onChange ? el('button', { class: 'spine away' + (finished ? ' read' : ''), type: 'button', style: look, title: label + '. Edit or remove',
+          'aria-label': label + '. Edit or remove', onclick: () => editOutside(item, onChange) }, kids)
       : el('span', { class: 'spine away' + (finished ? ' read' : ''), role: 'img', tabindex: '0', style: look, title: label, 'aria-label': label }, kids);
     return el('span', { role: 'listitem', class: 'slot' }, bookend, spine);
   });
@@ -4059,28 +4099,128 @@ function libraryShelf(items, order) {
 }
 
 // The year on the Dashboard: one panel, the shelf by default and the month-by-month chart a switch away (remembered).
-function yearPanel(base, trend) {
+// The year in one sentence, where a row of big-number tiles used to be: the figures are bold, the rest is words.
+function yearLine(base) {
+  const big = (text) => el('strong', { text });
+  const thisYear = base.year === new Date().getFullYear();
+  if (!base.read_year) return el('p', { class: 'year-line dim', text: thisYear ? 'Nothing finished yet this year. Each book you finish stands on the shelf below.' : 'Nothing finished in ' + base.year + '.' });
+  const elsewhere = base.read_books - base.books_library;
+  return el('p', { class: 'year-line' },
+    big(plural(base.read_books, 'book')), thisYear ? ' so far this year' : ' in ' + base.year,
+    !base.read_books ? '' : base.books_library && elsewhere ? ': ' + base.books_library + ' on the server, ' + elsewhere + ' read elsewhere'
+      : base.read_books > 1 ? (elsewhere ? ', all read elsewhere' : ', all on the server') : (elsewhere ? ', read elsewhere' : ', on the server'), '. ',
+    base.read_graphic ? [big(plural(base.read_graphic, 'graphic novel volume')), ' across ' + plural(base.graphic_series, 'series', 'series') + '. '] : null,
+    base.pages_year ? [big(base.pages_year.toLocaleString() + ' pages'), base.pages_unknown ? ' (' + plural(base.pages_unknown, 'book') + ' without a page count)' : '', ', '] : null,
+    big(plural(base.authors_year, 'author')),
+    thisYear ? [', and ', big(plural(base.read_month, 'book')), ' this month.'] : '.');
+}
+function yearPanel(base, trend, onYear) {
   let mode = 'shelf';
   try { mode = localStorage.getItem('bookhub-year-view') || 'shelf'; } catch (err) { /* private browsing */ }
   const shelf = yearShelf(base);
   const box = el('div', {});
-  const pick = el('div', { class: 'tabs sm', role: 'radiogroup', 'aria-label': 'Show the year as' });
+  const view = el('div', { class: 'tabs sm', role: 'radiogroup', 'aria-label': 'Show the year as' });
   const draw = () => {
-    fill(pick, ...[['shelf', 'Shelf'], ['chart', 'Chart']].map(([key, label]) => el('button', { type: 'button', role: 'radio', 'aria-checked': String(mode === key), text: label,
+    fill(view, ...[['shelf', 'Shelf'], ['chart', 'Chart']].map(([key, label]) => el('button', { type: 'button', role: 'radio', 'aria-checked': String(mode === key), text: label,
       onclick: () => { mode = key; try { localStorage.setItem('bookhub-year-view', key); } catch (err) { /* private browsing */ } draw(); } })));
+    roving(view);
     fill(box, mode === 'chart' ? trend : shelf);
   };
   draw();
+  const years = base.years || [base.year];
   return el('section', { class: 'panel cut' },
-    head('Your ' + base.year, base.shelf.length ? el('span', { class: 'small dim', text: plural(base.shelf.length, 'book') }) : null, pick,
-      el('a', { class: 'btn sm', href: '#/dashboard/recap', text: 'Your year so far' })), box);
+    head('Your ' + base.year,
+      years.length > 1 ? pick('Year', years.map((year) => [String(year), String(year)]), String(base.year), (year) => onYear(Number(year))) : null,
+      view, base.year === new Date().getFullYear() && new Date().getMonth() !== 11 ? el('a', { class: 'btn sm', href: '#/dashboard/recap', text: 'Your year, written out' }) : null),
+    yearLine(base), box);
+}
+
+// Your taste (Dashboard): how the stars spread, the tags and authors rated best, the ones read but rated lower.
+// The same picture of a person the suggestions are made from (recommend.py), shown to them.
+function tastePanel() {
+  const box = el('section', { class: 'panel cut stack', 'aria-label': 'Your taste' }, head('Your taste'), el('p', { class: 'small dim', role: 'status', text: 'Loading…' }));
+  const stars = (average) => (average === null ? '' : average.toFixed(1) + ' stars');
+  const over = (row) => (row.average === null ? plural(row.books, 'book') + ', not rated' : stars(row.average) + ' over ' + plural(row.books, 'book'));
+  const tagRow = (row) => el('div', { class: 'row between' },
+    el('span', {}, el('span', { class: 'dot', 'data-k': row.kind, 'aria-hidden': 'true' }), ' ', row.tag),
+    el('span', { class: 'small dim', text: over(row) }));
+  async function load() {
+    const taste = await api('GET', '/api/me/taste');
+    if (!taste.ready) {
+      fill(box, head('Your taste'), el('p', { class: 'dim measure',
+        text: 'Finish or rate ' + plural(taste.need - taste.have, 'more book') + ' and this shows what you like: how you rate, the kinds of book and the authors you rate best, and more books like them. You have ' + taste.have + ' so far.' }));
+      return;
+    }
+    const rated = taste.ratings;
+    const most = Math.max(1, ...rated.spread);
+    // each rated book is one book lying on a pile, a pile for each number of stars
+    const piles = el('div', { class: 'piles', role: 'img', 'aria-label': rated.spread.map((count, index) => plural(index + 1, 'star') + ': ' + plural(count, 'book')).join(', ') },
+      rated.spread.map((count, index) => el('div', { class: 'pile' },
+        el('div', { class: 'pile-books' }, Array.from({ length: Math.min(count, 12) }, () => el('i', {})), count > 12 ? el('span', { class: 'small dim', text: '+' + (count - 12) }) : null),
+        el('strong', { text: count }), el('span', { class: 'lab', text: plural(index + 1, 'star').replace(/^\d+ /, (index + 1) + ' ') }))));
+    const setAuthor = (name, how) => api('POST', '/api/me/authors', { author: name, how }).then(() => {
+      toast(how === 'like' ? name + ' is a favourite: suggested first from now on.' : name + ' is no longer a favourite.');
+      return load();
+    }).catch(oops);
+    fill(box, head('Your taste', el('span', { class: 'small dim', text: 'From everything you have read and rated' }), el('a', { class: 'btn sm', href: '#/discover', text: 'Find more in Discover' })),
+      el('div', { class: 'taste' },
+        el('div', { class: 'stack gap10' }, el('h3', { text: 'How you rate' }),
+          rated.count ? el('p', { class: 'measure' }, 'You have rated ', el('strong', { text: plural(rated.count, 'book') }), ', ', el('strong', { text: stars(rated.average) }), ' on average.')
+            : el('p', { class: 'small dim', text: 'No stars given yet. Rate a book on its page.' }),
+          rated.count ? piles : null, most > 12 ? null : null),
+        el('div', { class: 'stack gap10' }, el('h3', { text: 'What you rate best' }),
+          taste.likes.length ? el('div', { class: 'list' }, taste.likes.map(tagRow)) : el('p', { class: 'small dim', text: 'Nothing stands out yet. Tags on the books you rate fill this in.' }),
+          taste.cooler.length ? [el('h3', { text: 'Read, but rated lower' }), el('div', { class: 'list' }, taste.cooler.map(tagRow))] : null),
+        el('div', { class: 'stack gap10' }, el('h3', { text: 'Authors' }),
+          taste.authors.length ? el('p', { class: 'small dim', text: 'A favourite counts for more, and their other books are suggested first.' }) : null,
+          taste.authors.length ? el('div', { class: 'list' }, taste.authors.map((author) => el('div', { class: 'row between' },
+            el('span', { class: 'stack gap4' }, el('span', { text: author.name }), el('span', { class: 'small dim', text: over(author) })),
+            el('button', { class: 'chip xs', type: 'button', 'aria-pressed': String(author.liked), 'aria-label': (author.liked ? 'Stop counting ' : 'Count ') + author.name + ' as a favourite',
+              text: author.liked ? 'Favourite' : 'Make a favourite', onclick: () => setAuthor(author.name, author.liked ? 'none' : 'like') }))))
+            : el('p', { class: 'small dim', text: 'No authors stand out yet.' }),
+          taste.disliked_authors.length ? el('p', { class: 'small dim', text: 'Never suggested: ' + taste.disliked_authors.join(', ') + '. Change this in Discover.' }) : null)));
+  }
+  load().catch((err) => { if (!(err instanceof Stale)) fill(box, head('Your taste'), el('p', { class: 'small bad', text: err.message })); });
+  return box;
+}
+
+// More like what you like (Dashboard): unread books on the server that match, then books the library lacks.
+function readNextPanel() {
+  const here = el('div', {}), away = el('div', {});
+  const box = el('section', { class: 'panel cut stack', 'aria-label': 'More like what you like' }, head('More like what you like'), here, away);
+  const loadHere = () => api('GET', '/api/books?filter=foryou').then((data) => {
+    box.hidden = !data.taste.ready;  // nothing to go on yet: "Your taste" above already says how many books to go
+    fill(here, el('h3', { text: 'On the server, not started' }),
+      data.books.length ? el('div', { class: 'shelf' }, data.books.slice(0, 4).map((book) => bookCard(book, () => loadHere().catch(oops))))
+        : el('p', { class: 'small dim', text: 'Nothing unread on the server resembles what you have enjoyed yet.' }),
+      data.books.length > 4 ? el('p', { class: 'small' }, el('a', { href: '#/discover', text: 'All ' + data.books.length + ' in Discover' })) : null);
+  });
+  const drawAway = (data) => {
+    const dismiss = (book) => api('POST', '/api/recommendations/dismiss', { key: book.key }).then(() => api('GET', '/api/recommendations')).then(drawAway).catch(oops);
+    fill(away, el('h3', { text: 'Not in the library yet' }),
+      !data.on ? el('p', { class: 'small dim', text: 'Looking things up outside is switched off. An admin can switch it on under Connections.' })
+        : !data.books.length ? el('p', { class: 'small dim', text: data.updated ? 'Nothing new this week. Rating more books gives Family Hub more to go on.' : 'Your first suggestions arrive within the hour.' })
+        : el('div', { class: 'list' }, data.books.slice(0, 5).map((book) => el('div', { class: 'row between' },
+          el('span', { class: 'stack gap4' },
+            el('span', {}, el('strong', { text: book.title }), el('span', { class: 'dim', text: ' · ' + book.author + (book.year ? ' · ' + book.year : '') })),
+            el('span', { class: 'small dim', text: book.reason })),
+          el('span', { class: 'row gap8' },
+            canRequest() ? el('a', { class: 'btn sm', href: '#/discover/' + encodeURIComponent(findQuery(book)), 'aria-label': 'Find it: ' + book.title, text: 'Find it' }) : null,
+            el('button', { class: 'linkish', type: 'button', 'aria-label': 'Not for me: ' + book.title, text: 'Not for me', onclick: () => dismiss(book) }))))),
+      data.books.length > 5 ? el('p', { class: 'small' }, el('a', { href: '#/discover', text: 'All ' + data.books.length + ' in Discover' })) : null);
+  };
+  loadHere().catch(() => { box.hidden = true; });
+  api('GET', '/api/recommendations').then(drawAway).catch(() => {});
+  return box;
 }
 
 function titleHash(title) { let hash = 7; for (const char of title || '') hash = (hash * 33 + char.charCodeAt(0)) >>> 0; return hash; }
 
-async function pageDashboard(sub) {
+async function pageDashboard(sub, year) {
   const view = { kind: '', value: '', metric: 'books' };
-  const base = await api('GET', '/api/stats/me');
+  if (/^\d{4}$/.test(sub || '')) { year = sub; sub = ''; }
+  year = Number(year) || null;
+  const base = await api('GET', '/api/stats/me' + (year ? '?' + qs({ year }) : ''));
   if (sub === 'recap') { nameThePage('Your year'); return pageRecap(base); }
   const trend = el('div', { class: 'stack' });
   const chips = [{ kind: '', value: '', label: 'All books', src: '' }];
@@ -4090,8 +4230,12 @@ async function pageDashboard(sub) {
   base.top.mine.slice(0, 2).forEach(([tag]) => chips.push({ kind: 'mine', value: tag, label: tag, src: 'Mine' }));
   base.authors.slice(0, 3).forEach(([author]) => chips.push({ kind: 'author', value: author, label: author, src: 'Author' }));
 
+  const measure = el('div', { class: 'tabs sm', role: 'radiogroup', 'aria-label': 'Count the year in' });
   async function drawTrend() {
-    const stats = view.kind ? await api('GET', '/api/stats/me?' + qs({ kind: view.kind, value: view.value })) : base;
+    fill(measure, ...[['books', 'Books'], ['pages', 'Pages']].map(([key, label]) => el('button', { type: 'button', role: 'radio', 'aria-checked': String(view.metric === key),
+      text: label, onclick: () => { view.metric = key; drawTrend().then(() => measure.querySelector('[aria-checked="true"]').focus()).catch(oops); } })));
+    roving(measure);
+    const stats = view.kind ? await api('GET', '/api/stats/me?' + qs({ kind: view.kind, value: view.value, year: year || '' })) : base;
     const pages = view.metric === 'pages';
     const max = Math.max(1, ...stats.months.map((month) => (pages ? month.pages : month.library + month.outside)));
     const totalPages = stats.months.reduce((total, month) => total + month.pages, 0);
@@ -4099,19 +4243,18 @@ async function pageDashboard(sub) {
     const first = stats.months.findIndex((month) => month.library + month.outside + month.pages > 0);
     const months = first < 0 ? [] : stats.months.slice(first);
     fill(trend,
-      el('div', { class: 'row', role: 'group', 'aria-label': 'Measure' }, [['books', 'Books'], ['pages', 'Pages']].map(([key, label]) =>
-          el('button', { class: 'chip', type: 'button', 'aria-pressed': String(view.metric === key), text: label, onclick: () => { view.metric = key; drawTrend().catch(oops); } }))),
+      measure,
       el('div', { class: 'row', role: 'group', 'aria-label': 'Filter the trend' }, el('span', { class: 'lab', text: 'Filter by' }),
-        chips.map((chip) => el('button', { class: 'chip', type: 'button',
+        chips.filter((chip, index) => view.more || index < 5 || (view.kind === chip.kind && view.value === chip.value)).map((chip) => el('button', { class: 'chip', type: 'button',
             'aria-pressed': String(view.kind === chip.kind && view.value === chip.value),
             onclick: () => { view.kind = chip.kind; view.value = chip.value; drawTrend().catch(oops); } },
-          el('strong', { text: chip.label }), chip.src ? el('span', { class: 'src', text: chip.src }) : null))),
+          el('strong', { text: chip.label }), chip.src ? el('span', { class: 'src', text: chip.src }) : null)),
+        chips.length > 5 ? el('button', { class: 'linkish', type: 'button', 'aria-expanded': String(!!view.more), text: view.more ? 'Fewer' : 'More (' + (chips.length - 5) + ')',
+          onclick: () => { view.more = !view.more; drawTrend().catch(oops); } }) : null),
       el('strong', { role: 'status', text: plural(stats.filtered_total,
-          'book') + (view.kind ? (view.kind === 'author' ? ' by ' : ' tagged ') + view.value : ' read') + ' in ' + stats.year + ' · ' + totalPages.toLocaleString() + ' pages' }),
-      el('div', { class: 'row' }, el('span', { class: 'key' }, el('i', { style: 'background:var(--accent)' }), 'Family library'),
-        el('span', { class: 'key' }, el('i',
-            { style: 'background:repeating-linear-gradient(135deg,var(--accent2) 0 2px,transparent 2px 5px);border:1px solid var(--accent2)' }),
-            'Read elsewhere (Kindle and others)')),
+          'book') + (view.kind ? (view.kind === 'author' ? ' by ' : ' tagged ') + view.value : ' read') + ' in ' + stats.year + (totalPages ? ' · ' + totalPages.toLocaleString() + ' pages' : '') }),
+      el('div', { class: 'row chart-key' }, el('span', { class: 'key' }, el('i', { class: 'sw here' }), 'On the server'),
+        el('span', { class: 'key' }, el('i', { class: 'sw away' }), 'Read elsewhere (Kindle, paper and others)')),
       months.length ? monthChart(months.map((month) => ({ month: month.month, value: pages ? month.pages.toLocaleString() : month.library + month.outside, scale: pages ? month.pages : undefined,
         pages: month.pages, series: [['e', month.library], ['k', month.outside]] })),
             (month) => MONTHS[month.month - 1] + ': ' + plural(month.series[0][1] + month.series[1][1], 'book') + ', ' + month.pages + ' pages')
@@ -4122,14 +4265,167 @@ async function pageDashboard(sub) {
     base.reading_now.length ? el('div', { class: 'list' }, base.reading_now.map((book) => el('div', { class: 'stack gap6' },
       el('div', { class: 'row' }, book.id ? el('a', { href: '#/book/' + book.id, class: 'fs-lg strong',
           text: book.title }) : el('strong', { class: 'fs-lg', text: book.title }),
-        el('span', { class: 'tag', text: book.in_library ? 'Library' : 'Elsewhere' })),
+        el('span', { class: 'tag', text: book.in_library ? 'On the server' : 'Elsewhere' }),
+        book.in_library ? null : el('button', { class: 'linkish', type: 'button', text: 'Update', 'aria-label': 'Update ' + book.title + ': how far, or finished',
+          onclick: () => editByKey(book.book_key, () => pageDashboard(undefined, year).catch(oops)) })),
       el('span', { class: 'small dim', text: book.author }),
       book.in_library || book.percent ? bar(book.percent, Math.round(book.percent) + ' percent read') : null,
       el('span', { class: 'small dim',
-          text: (book.in_library || book.percent ? Math.round(book.percent) + '% · ' : 'Started ' + niceDate(book.started) + ' · place not reported · ') + (book.device ? 'last read on ' + book.device + ' · ' : '') + 'updated ' + ago(book.updated).toLowerCase() }))))
+          text: (book.in_library || book.percent ? Math.round(book.percent) + '% · ' : 'Started ' + niceDate(book.started) + ' · no page reported yet · ') + (book.device ? 'last read on ' + book.device + ' · ' : '') + 'updated ' + ago(book.updated).toLowerCase() }))))
       : el('p', { class: 'small dim', text: 'Nothing on the go right now.' }));
 
-  const oFields = outsideFields();
+  setMain(
+    pageHead('My reading', 'What you are reading, your year on a shelf, and what you like.'),
+    dashTabs('me', () => pageDashboard(undefined, year)),
+    readingNow,
+    new Date().getMonth() === 11 && base.shelf.length && base.year === new Date().getFullYear() ? el('a', { class: 'panel cut recap-call', href: '#/dashboard/recap' },
+      el('strong', { text: 'Your ' + base.year + ' in books is ready' }), el('span', { class: 'small dim', text: plural(base.read_year, 'book') + ', written out ›' })) : null,
+    yearPanel(base, trend, (picked) => { location.hash = picked === new Date().getFullYear() ? '#/dashboard' : '#/dashboard/' + picked; }),
+    tastePanel(),
+    readNextPanel(),
+    el('p', { class: 'small dim' }, 'Read something on Kindle or on paper? ', el('a', { href: '#/add', text: 'Add a book' }), '.'));
+  await drawTrend();
+}
+
+// ------------------------------------------------- books the server has no file for
+// Add a book (#/add): the one place for a book read on Kindle, on paper or anywhere else. Three ways in:
+// type it in, bring in Kindle reading, or bring in a list. Edit and Remove are on the book's Library card.
+
+// The fields for a book read elsewhere: for adding one, and for putting one right from its card.
+// Only the title is needed, so it is the only field marked; a missing one is said under the field, not in a toast.
+function outsideFields(book) {
+  const day = new Date(), today = day.getFullYear() + '-' + String(day.getMonth() + 1).padStart(2, '0') + '-' + String(day.getDate()).padStart(2, '0');
+  const title = el('input', { type: 'text', required: true, autocomplete: 'off', 'aria-describedby': 'of-title-err', value: book ? book.title : '' });
+  const author = el('input', { type: 'text', autocomplete: 'off', value: book ? book.author : '' });
+  const pages = el('input', { type: 'number', min: 1, inputmode: 'numeric', value: book && book.pages ? book.pages : '' });
+  const status = el('select', {}, [['finished', 'Finished'], ['reading', 'Reading now'], ['dnf', 'Gave up']].map(([value, text]) =>
+    el('option', { value, text, selected: book ? book.status === value : value === 'finished' })));
+  // The day it was finished: today unless another is picked, never a day still to come.
+  const finished = el('input', { type: 'date', max: today, value: book ? (book.finished || '').slice(0, 10) : today });
+  // How far through a book being read: without it the card can only say "Reading".
+  const percent = el('input', { type: 'number', min: 0, max: 100, inputmode: 'numeric', placeholder: 'Not sure',
+    value: book && book.status === 'reading' && book.percent ? Math.round(book.percent) : '' });
+  const rating = el('select', {}, el('option', { value: book ? '0' : '', text: 'Not rated' }),
+    [5, 4, 3, 2, 1].map((stars) => el('option', { value: stars, text: plural(stars, 'star'), selected: !!book && book.rating === stars })));
+  const where = el('select', {}, el('option', { value: '', text: 'Paper or anything else' }), el('option', { value: 'kindle', text: 'Kindle', selected: !!book && book.kindle }));
+  // Amazon's number for the book (in its Amazon address, after /dp/): with it the hub can fetch Amazon's cover.
+  const asin = el('input', { type: 'text', maxlength: 10, autocomplete: 'off', value: book && book.asin ? book.asin : '', placeholder: 'B0…' });
+  const titleErr = el('p', { class: 'small bad field-err', id: 'of-title-err', role: 'alert', hidden: true });
+  const titleField = field('Title (needed)', title, 'full'); titleField.append(titleErr);
+  const finishedField = field('Day finished', finished), percentField = field('How far, in percent', percent), asinField = field('Amazon number, for its cover', asin);
+  const show = () => { finishedField.hidden = status.value !== 'finished'; percentField.hidden = status.value !== 'reading'; asinField.hidden = where.value !== 'kindle'; };
+  status.addEventListener('change', show);
+  where.addEventListener('change', show);
+  title.addEventListener('input', () => { if (title.value.trim()) { titleErr.hidden = true; title.removeAttribute('aria-invalid'); } });
+  show();
+  return {
+    nodes: [titleField, field('Author', author, 'wide'), field('Status', status), finishedField, percentField,
+      field('My rating', rating), field('Read on', where), asinField, field('Pages', pages)],
+    // False, with the reason under the field and the cursor in it, when the title is missing.
+    check: () => {
+      if (title.value.trim()) return true;
+      titleErr.textContent = 'Type the book\'s title. It is the one thing needed.'; titleErr.hidden = false;
+      title.setAttribute('aria-invalid', 'true'); title.focus();
+      return false;
+    },
+    clear: () => { title.value = author.value = pages.value = percent.value = asin.value = ''; rating.value = ''; title.focus(); },
+    values: () => ({ title: title.value, author: author.value, pages: pages.value, status: status.value,
+      finished: status.value === 'finished' ? finished.value : '', percent: status.value === 'reading' ? percent.value : '',
+      rating: rating.value, kindle: where.value === 'kindle', asin: asin.value.trim() }),
+  };
+}
+// What was just said about a book, as the Library card says it.
+function outsideSaid(values) {
+  return values.status === 'finished' ? 'Finished' + (values.finished ? ' ' + niceDate(values.finished) : '')
+    : values.status === 'reading' ? 'Reading' + (values.percent ? ' · ' + Math.round(values.percent) + '%' : '') : 'Gave up';
+}
+
+// Edit on the card of a book this person typed in. Remove is in here too, away from the card's other buttons.
+function editOutside(book, onChange, card) {
+  const fields = outsideFields(book);
+  const box = el('dialog', { class: 'ask', 'aria-labelledby': 'edit-outside-title' });
+  const problem = el('p', { class: 'small bad', role: 'alert', hidden: true });
+  const form = el('form', { class: 'stack', novalidate: true, onsubmit: async (event) => {
+    event.preventDefault();
+    if (!fields.check()) return;
+    try {
+      await api('POST', '/api/me/outside/edit', Object.assign({ book_key: book.key }, fields.values()));
+      box.close(); toast('Saved.'); onChange();
+    } catch (err) { if (!(err instanceof Stale)) { problem.textContent = err.message; problem.hidden = false; } }
+  } }, el('h2', { id: 'edit-outside-title', text: 'Edit ' + book.title }), fields.nodes, problem,
+    el('p', { class: 'small dim', id: 'edit-outside-loss', text: 'Remove book takes its dates, rating and your own tags with it. You get a few seconds to undo.' }),
+    el('div', { class: 'row ask-buttons' },
+      el('button', { class: 'btn danger ask-remove', type: 'button', text: 'Remove book', 'aria-describedby': 'edit-outside-loss', onclick: () => { box.close(); removeOutside(book, onChange, card); } }),
+      el('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => box.close() }),
+      el('button', { class: 'btn pri', type: 'submit', text: 'Save' })));
+  box.append(form);
+  box.addEventListener('close', () => box.remove());
+  document.body.append(box);
+  box.showModal();
+}
+async function editByKey(key, onChange) {
+  try {
+    const mine = await api('GET', '/api/books?filter=outside');
+    const book = mine.books.find((found) => found.key === key && found.editable);
+    if (book) editOutside(book, onChange); else toast('This one came from Kindle or a reading tracker, so it is changed there.');
+  } catch (err) { oops(err); }
+}
+// Removing a typed-in book takes its dates, rating and own tags with it, so it waits a few seconds behind an
+// Undo: the card goes at once, the record only when the notice has gone (or the page is left, or another is removed).
+let pendingRemoval = null;
+function flushRemoval() {
+  if (!pendingRemoval) return;
+  const { key, timer } = pendingRemoval;
+  pendingRemoval = null; clearTimeout(timer);
+  // keepalive: the request outlives the page when this runs as the tab closes
+  fetch('/api/me/outside/remove', { method: 'POST', credentials: 'same-origin', keepalive: true,
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ book_key: key }) }).catch(() => { /* the book stays: it can be removed again */ });
+}
+window.addEventListener('pagehide', flushRemoval);
+function removeOutside(book, onChange, card) {
+  flushRemoval();
+  if (card) card.hidden = true;
+  const wait = 8000;
+  const timer = setTimeout(async () => {
+    pendingRemoval = null;
+    try { await api('POST', '/api/me/outside/remove', { book_key: book.key }); onChange(); } catch (err) { if (card) card.hidden = false; oops(err); }
+  }, wait);
+  pendingRemoval = { key: book.key, timer };
+  toast('Removed ' + book.title + ', with its dates, rating and your own tags.', false, wait, { text: 'Undo', run: () => {
+    if (!pendingRemoval || pendingRemoval.key !== book.key) return;
+    clearTimeout(timer); pendingRemoval = null;
+    if (card) { card.hidden = false; card.querySelector('.linkish')?.focus(); }
+    toast('Kept ' + book.title + '.');
+  } });
+  document.querySelector('#toast .toast-do')?.focus();  // the card that had the focus is gone: Undo is the next thing to reach
+}
+
+// A file to bring in, as a button that says which file it wants (two bare "Choose File" buttons read the same).
+function filePick(label, accept, onFile) {
+  const input = el('input', { type: 'file', accept, class: 'file-in' });
+  input.addEventListener('change', async () => { const file = input.files[0]; if (file) { try { await onFile(file); } catch (err) { oops(err); } } input.value = ''; });
+  return el('label', { class: 'btn file-pick' }, input, label);
+}
+
+async function pageAddBook(sub) {
+  const way = sub === 'kindle' || sub === 'list' ? sub : 'type';
+  nameThePage('Add a book');
+  const ways = el('nav', { class: 'tabs', 'aria-label': 'Ways to add a book' },
+    [['type', '#/add', 'Type it in'], ['kindle', '#/add/kindle', 'From Kindle'], ['list', '#/add/list', 'From a list']].map(([key, href, label]) =>
+      el('a', { href, 'aria-current': way === key ? 'page' : null, text: label })));
+  setMain(back('#/library', 'Library'),
+    pageHead('Add a book', 'For books the server has no file for: read on Kindle, on paper, borrowed, anywhere. They join your Library and your reading counts.'),
+    ways,
+    way === 'kindle' ? kindlePanel() : way === 'list' ? listPanel() : typePanel());
+}
+
+// Type it in: one book at a time. What was added stays listed underneath, so adding several is add, add, add.
+function typePanel() {
+  const fields = outsideFields();
+  const problem = el('p', { class: 'small bad', role: 'alert', hidden: true });
+  const added = el('div', { class: 'list', role: 'status', 'aria-label': 'Added just now' });
+  const addedBox = el('section', { class: 'panel cut stack', hidden: true }, head('Added just now'), added,
+    el('div', { class: 'row' }, el('a', { class: 'btn sm', href: '#/library', text: 'See them in the Library' })));
   // Copies of books read elsewhere that the hub found on the download sites; nothing is fetched until Save is pressed.
   const copies = el('div', { class: 'stack' });
   async function drawCopies() {
@@ -4140,152 +4436,88 @@ async function pageDashboard(sub) {
       drawCopies().catch(oops);
     };
     fill(copies,
-      data.found.length ? el('div', { class: 'list' }, data.found.map((book) => el('div', { class: 'row between' },
-        el('div', { class: 'stack gap6' },
-          el('strong', { text: 'A copy of ' + book.title + ' can be saved to the server' }),
-          el('span', { class: 'small dim', text: book.release.title + (book.release.format ? ' · ' + book.release.format : '') + (book.release.indexer ? ' · ' + book.release.indexer : '') })),
-        el('div', { class: 'row' },
-          el('button', { class: 'btn sm pri', type: 'button', text: 'Save a copy', onclick: answer(book, 'save', 'Sent to the download client. It joins the library when it arrives.') }),
-          el('button', { class: 'btn sm', type: 'button', text: 'No thanks', 'aria-label': 'Do not save a copy of ' + book.title, onclick: answer(book, 'dismiss', 'Left as it is.') }))))) : null,
+      data.found.length ? el('section', { class: 'panel cut stack' }, head('Copies found for the server'),
+        el('div', { class: 'list' }, data.found.map((book) => el('div', { class: 'row between' },
+          el('div', { class: 'stack gap6' },
+            el('strong', { text: 'A copy of ' + book.title + ' can be saved to the server' }),
+            el('span', { class: 'small dim', text: book.release.title + (book.release.format ? ' · ' + book.release.format : '') + (book.release.indexer ? ' · ' + book.release.indexer : '') })),
+          el('div', { class: 'row' },
+            el('button', { class: 'btn sm pri', type: 'button', text: 'Save a copy', onclick: answer(book, 'save', 'Sent to the download client. It joins the library when it arrives.') }),
+            el('button', { class: 'btn sm', type: 'button', text: 'No thanks', 'aria-label': 'Do not save a copy of ' + book.title, onclick: answer(book, 'dismiss', 'Left as it is.') })))))) : null,
       data.looking.length ? el('p', { class: 'small dim', role: 'status',
           text: 'Looking for a copy to save to the server: ' + data.looking.join(', ') + '. A book is looked for once a day for a week.' }) : null,
       data.kindle_looking ? el('p', { class: 'small dim',
           text: plural(data.kindle_looking, 'Kindle book') + ' without a copy on the server ' + (data.kindle_looking === 1 ? 'is' : 'are') + ' looked for once a week.' }) : null);
   }
-  const outside = el('form', { class: 'panel cut', onsubmit: async (event) => {
+  const submit = el('button', { class: 'btn pri', type: 'submit', text: 'Add book' });
+  const form = el('form', { class: 'panel cut stack', novalidate: true, 'aria-label': 'Type a book in', onsubmit: async (event) => {
     event.preventDefault();
+    problem.hidden = true;
+    if (!fields.check()) return;
+    const values = fields.values();
+    submit.disabled = true;
     try {
-      const added = await api('POST', '/api/me/outside', oFields.values());
-      toast(added.looking ? 'Added. The hub will look for a copy to save to the server.' : 'Added.'); pageDashboard();
-    } catch (err) { oops(err); }
-  } }, head('Add a book read elsewhere'),
-    el('p', { class: 'small dim', text: 'For Kindle Unlimited, paper books or anything else outside the family library.' }),
-    el('div', { class: 'row end' }, oFields.nodes, el('button', { class: 'btn pri', type: 'submit', text: 'Add book' })),
-    el('p', { class: 'small dim', text: 'Not finished is for a book you gave up on: it is kept, but left out of your reading counts. To change or remove a book later, find it in the Library.' }),
-    copies,
-    appState.me.tracker_linked ? el('div', { class: 'row' }, el('button', { class: 'btn', type: 'button', text: 'Update from Hardcover now', onclick: async () => {
-      try { const result = await api('POST', '/api/me/tracker-sync'); toast(plural(result.updated, 'book') + ' updated.'); pageDashboard(); } catch (err) { oops(err); }
-    } })) : null);
-
-  setMain(
-    pageHead('My reading', 'Family library and everything read elsewhere · ' + base.year + ' so far'),
-    dashTabs('me', () => pageDashboard()),
-    el('div', { class: 'tiles' },
-      tile('Books read this year', base.read_books,
-          base.books_library + ' from the family library · ' + (base.read_books - base.books_library) + ' elsewhere',
-          'None finished yet this year. Finish one, or add a book read elsewhere below.'),
-      tile('Graphic novels read this year', base.read_graphic, plural(base.read_graphic,
-          'volume') + ' across ' + plural(base.graphic_series, 'series', 'series'), 'None finished yet this year. Each volume counts once.'),
-      tile('Read this month', base.read_month, plural(base.month_books, 'book') + ' · ' + plural(base.month_graphic, 'graphic novel volume'), 'Nothing finished yet this month.'),
-      tile('Pages read this year', base.pages_year.toLocaleString(), base.pages_unknown ? plural(base.pages_unknown, 'book') + ' without a page count' : 'From finished books'),
-      tile('Authors read this year', base.authors_year, '', 'No named authors yet; books with an unknown author are not counted.')),
-    new Date().getMonth() === 11 && base.shelf.length ? el('a', { class: 'panel cut recap-call', href: '#/dashboard/recap' },
-      el('strong', { text: 'Your ' + base.year + ' in books is ready' }), el('span', { class: 'small dim', text: plural(base.read_year, 'book') + ', written out ›' })) : null,
-    yearPanel(base, trend),
-    el('div', { class: 'cols3' },
-      barList('Top book file tags', base.top.epub, 'var(--accent)'), barList('Top community tags', base.top.community, 'var(--accent2)'),
-      barList('Top family and personal tags', base.top.family.concat(base.top.mine).sort((left, right) => right[1] - left[1]),
-          'var(--accent3)'), barList('Authors read most', base.authors, 'var(--accent3)')),
-    el('div', { class: 'cols' }, readingNow,
-      el('section', { class: 'panel cut' }, head('Recently finished'),
-        base.recent.length ? el('div', { class: 'list' }, base.recent.map((book) => el('div', { class: 'row between' },
-          el('span', {}, book.id ? el('a', { href: '#/book/' + book.id, text: book.title }) : book.title,
-            el('span', { class: 'small dim', text: (book.volumes ? ' · ' + plural(book.volumes,
-                'volume') : '') + (book.graphic && !book.volumes ? ' · graphic novel' : '') + (book.in_library ? '' : ' · elsewhere') })),
-          el('span', { class: 'small dim', text: niceDate(book.finished) })))) : el('p', { class: 'small dim', text: 'No finished books yet this year.' }))),
-    kindlePanel(),
-    outside);
-  await drawTrend();
+      const reply = await api('POST', '/api/me/outside', values);
+      added.prepend(el('div', { class: 'row between' },
+        el('span', {}, el('strong', { text: values.title.trim() }), values.author.trim() ? el('span', { class: 'dim', text: ' · ' + values.author.trim() }) : null),
+        el('span', { class: 'row gap8' },
+          el('span', { class: 'small dim', text: (reply.matched ? 'Already on the server: marked there · ' : '') + outsideSaid(values) + (reply.looking ? ' · looking for a copy for the server' : '') }),
+          reply.matched ? null : el('button', { class: 'linkish', type: 'button', text: 'Edit', 'aria-label': 'Edit ' + values.title.trim(), onclick: () => editByKey(reply.book_key, () => {}) }))));
+      addedBox.hidden = false;
+      fields.clear();
+      drawCopies().catch(() => {});
+    } catch (err) { if (!(err instanceof Stale)) { problem.textContent = err.message; problem.hidden = false; } }
+    submit.disabled = false;
+  } },
+    el('div', { class: 'add-fields' }, fields.nodes),
+    problem,
+    el('div', { class: 'row between add-foot' },
+      el('p', { class: 'small dim', text: 'Only the title is needed. Gave up is for a book you stopped: it is kept, but left out of your reading counts.' }),
+      submit));
   drawCopies().catch(() => {});  // the form works without it
+  return el('div', { class: 'stack' }, form, addedBox, copies);
 }
 
-// The fields for a book read elsewhere: for adding one on the Dashboard, and for putting one right from its card.
-function outsideFields(book) {
-  const day = new Date(), today = day.getFullYear() + '-' + String(day.getMonth() + 1).padStart(2, '0') + '-' + String(day.getDate()).padStart(2, '0');
-  const title = el('input', { type: 'text', value: book ? book.title : '' }), author = el('input', { type: 'text', value: book ? book.author : '' });
-  const pages = el('input', { type: 'number', min: 1, value: book && book.pages ? book.pages : '' });
-  const status = el('select', {}, [['finished', 'Finished'], ['reading', 'Reading now'], ['dnf', 'Not finished']].map(([value, text]) =>
-    el('option', { value, text, selected: book ? book.status === value : value === 'finished' })));
-  // The day it was finished: today unless another is picked, never a day still to come.
-  const finished = el('input', { type: 'date', max: today, value: book ? (book.finished || '').slice(0, 10) : today });
-  const rating = el('select', {}, el('option', { value: book ? '0' : '', text: 'Not rated' }),
-    [5, 4, 3, 2, 1].map((stars) => el('option', { value: stars, text: plural(stars, 'star'), selected: !!book && book.rating === stars })));
-  const where = el('select', {}, el('option', { value: '', text: 'Paper or anything else' }), el('option', { value: 'kindle', text: 'Kindle', selected: !!book && book.kindle }));
-  const finishedField = field('Date finished', finished);
-  const show = () => { finishedField.hidden = status.value !== 'finished'; };
-  status.addEventListener('change', show);
-  show();
-  return {
-    nodes: [field('Title', title), field('Author', author), field('Pages (optional)', pages), field('Status', status),
-      finishedField, field('My rating (optional)', rating), field('Read on', where)],
-    values: () => ({ title: title.value, author: author.value, pages: pages.value, status: status.value,
-      finished: status.value === 'finished' ? finished.value : '', rating: rating.value, kindle: where.value === 'kindle' }),
-  };
+// From a list: a CSV of books (Amazon's "Request your data" files, or one somebody kept). Counted first, saved on a yes.
+function listPanel() {
+  const undated = { value: 'dnf' };
+  const result = el('p', { class: 'small', role: 'status' });
+  const pickFile = filePick('Choose a CSV file', '.csv,text/csv,.tsv,.txt', async (file) => {
+    const text = await file.text();
+    const found = await api('POST', '/api/me/outside/import', { text, undated: undated.value });
+    const parts = [found.finished ? found.finished + ' finished' : '', found.reading ? found.reading + ' reading now' : '', found.dnf ? found.dnf + ' given up' : ''].filter(Boolean).join(', ');
+    if (!found.new) { result.textContent = 'Nothing new in that file: ' + plural(found.already, 'book') + ' already here.'; return; }
+    if (!await ask(plural(found.new, 'new book') + ' in that file (' + parts + ')' + (found.already ? '; ' + found.already + ' already here are left as they are' : '')
+        + '. The first: ' + found.sample.join(', ') + '. Each is added as read on Kindle and can be edited or removed from its Library card.',
+        { yes: 'Bring in ' + plural(found.new, 'book'), title: 'Bring these in?' })) return;
+    await api('POST', '/api/me/outside/import', { text, undated: undated.value, save: true });
+    fill(result, plural(found.new, 'book') + ' brought in. ', el('a', { href: '#/library', text: 'See them in the Library' }), '.');
+  });
+  return el('section', { class: 'panel cut stack', 'aria-label': 'Bring in a list of books' },
+    el('p', { class: 'small dim measure', text: 'A CSV file with a title for each book, such as the Kindle files in Amazon\'s "Request your data" download. An author and a day finished are used when the file has them. Books already here are left as they are.' }),
+    el('label', { class: 'pick plain' }, el('span', { text: 'A book with no day finished is one you' }),
+      el('select', { onchange: (event) => { undated.value = event.target.value; } }, el('option', { value: 'dnf', text: 'gave up' }), el('option', { value: 'reading', text: 'are reading now' }))),
+    el('div', { class: 'row' }, pickFile),
+    result);
 }
 
-// Edit and Remove on the card of a book this person typed in as read elsewhere.
-function editOutside(book, onChange) {
-  const fields = outsideFields(book);
-  const box = el('dialog', { class: 'ask', 'aria-labelledby': 'edit-outside-title' });
-  const form = el('form', { class: 'stack', onsubmit: async (event) => {
-    event.preventDefault();
-    try {
-      await api('POST', '/api/me/outside/edit', Object.assign({ book_key: book.key }, fields.values()));
-      box.close(); toast('Saved.'); onChange();
-    } catch (err) { oops(err); }
-  } }, el('h2', { id: 'edit-outside-title', text: 'Edit ' + book.title }), fields.nodes,
-    el('div', { class: 'row ask-buttons' }, el('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => box.close() }),
-      el('button', { class: 'btn pri', type: 'submit', text: 'Save' })));
-  box.append(form);
-  box.addEventListener('close', () => box.remove());
-  document.body.append(box);
-  box.showModal();
-}
-async function removeOutside(book, onChange) {
-  if (!await ask('Remove ' + book.title + ' from the books you have read? Its dates, rating and your own tags for it go too.', { yes: 'Remove book', danger: true })) return;
-  try { await api('POST', '/api/me/outside/remove', { book_key: book.key }); toast('Removed.'); onChange(); } catch (err) { oops(err); }
-}
-
-// Kindle: the books in this person's Kindle library and a diary of the days each one moved on. Amazon gives
+// From Kindle: the books in this person's Kindle library and a diary of the days each one moved on. Amazon gives
 // out no reading history, so a script run on the Kindle library page saves where each book is up to, and every
 // file brought in here is one entry in the diary (see kindle.py). Finished is pressed here: Amazon does not say
 // how long a book is.
 function kindlePanel() {
-  const box = el('section', { class: 'panel cut stack', 'aria-label': 'Kindle' }, head('Kindle'), el('p', { class: 'small dim', role: 'status', text: 'Loading…' }));
-  const shortDay = (iso) => new Date(iso + 'T00:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-  const picker = el('input', { type: 'file', accept: '.json,application/json', class: 'kd-file', 'aria-label': 'The kindle-reading.json file' });
-  picker.addEventListener('change', async () => {
-    const file = picker.files[0];
-    if (!file) return;
+  const box = el('section', { class: 'panel cut stack', 'aria-label': 'Kindle' }, el('p', { class: 'small dim', role: 'status', text: 'Loading…' }));
+  const shortDay = (iso) => new Date(iso + 'T00:00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' });
+  // The file is counted and asked about before anything is saved, as a list of books is.
+  const pickFile = filePick('Choose kindle-reading.json', '.json,application/json', async (file) => {
     let payload;
     try { payload = JSON.parse(await file.text()); } catch (err) { toast('That file is not the one the script saves (kindle-reading.json).', true); return; }
-    try {
-      const got = await api('POST', '/api/me/kindle', payload);
-      toast(plural(got.books, 'book') + ' brought in' + (got.new ? ', ' + got.new + ' new' : '') + (got.moved ? ', ' + plural(got.moved, 'book') + ' read further' : '') + '.');
-      draw(got);
-    } catch (err) { oops(err); }
-    picker.value = '';
-  });
-  // A CSV of Kindle books (Amazon's "Request your data" files, or a list): shown as a count first, saved on a yes.
-  const sheet = el('input', { type: 'file', accept: '.csv,text/csv,.tsv,.txt', class: 'kd-file', 'aria-label': 'A CSV file of Kindle books' });
-  const undated = el('select', { 'aria-label': 'Books with no day finished are' }, el('option', { value: 'dnf', text: 'Not finished' }), el('option', { value: 'reading', text: 'Reading now' }));
-  sheet.addEventListener('change', async () => {
-    const file = sheet.files[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const found = await api('POST', '/api/me/outside/import', { text, undated: undated.value });
-      const parts = [found.finished ? found.finished + ' finished' : '', found.reading ? found.reading + ' reading now' : '', found.dnf ? found.dnf + ' not finished' : ''].filter(Boolean).join(', ');
-      if (!found.new) toast('Nothing new in that file: ' + plural(found.already, 'book') + ' already here.');
-      else if (await ask(plural(found.new, 'new book') + ' in that file (' + parts + ')' + (found.already ? '; ' + found.already + ' already here are left as they are' : '')
-          + '. The first: ' + found.sample.join(', ') + '. Each is added as read on Kindle and can be edited or removed in the Library.',
-          { yes: 'Bring in ' + plural(found.new, 'book'), title: 'Bring these in?' })) {
-        await api('POST', '/api/me/outside/import', { text, undated: undated.value, save: true });
-        toast(plural(found.new, 'book') + ' brought in.');
-        pageDashboard();
-      }
-    } catch (err) { oops(err); }
-    sheet.value = '';
+    const count = payload && Array.isArray(payload.books) ? payload.books.length : 0;
+    if (count && !await ask('This file lists ' + plural(count, 'Kindle book') + '. New ones are added, and the ones read further since the last file get today as a day you read.',
+        { yes: 'Bring in ' + plural(count, 'book'), title: 'Bring this file in?' })) return;
+    const got = await api('POST', '/api/me/kindle', payload);
+    toast(plural(count, 'book') + ' brought in' + (got.new ? ', ' + got.new + ' new' : '') + (got.moved ? ', ' + plural(got.moved, 'book') + ' read further' : '') + '.');
+    draw(got);
   });
   const copy = el('button', { class: 'btn sm', type: 'button', text: 'Copy the script', onclick: async () => {
     try {
@@ -4296,16 +4528,16 @@ function kindlePanel() {
   } });
   const steps = el('ol', { class: 'kd-steps small' },
     el('li', {}, copy, ' (or ', el('a', { href: '/static/kindle-export.js', target: '_blank', rel: 'noopener', text: 'open it' }), ').'),
-    el('li', {}, 'On a computer, open ', el('a', { href: 'https://read.amazon.com.au/kindle-library', target: '_blank', rel: 'noopener', text: 'your Kindle library' }),
-      ', signed in. Open the console (Ctrl+Shift+J in Chrome), paste the script and press Enter. It saves kindle-reading.json.'),
-    el('li', {}, 'Bring the file in here: ', picker));
+    el('li', {}, 'Open ', el('a', { href: 'https://read.amazon.com.au/kindle-library', target: '_blank', rel: 'noopener', text: 'your Kindle library' }),
+      ' and sign in. Open the browser\'s console (Ctrl+Shift+J in Chrome), paste the script and press Enter. It saves a file called kindle-reading.json.'),
+    el('li', {}, 'Bring that file in: ', pickFile));
   function bookLine(book) {
     const status = book.status === 'finished' ? 'Finished' + (book.finished ? ' ' + niceDate(book.finished) : '')
       : book.status === 'reading' ? 'Reading' : 'Not started';
     const days = book.days.length ? 'Read on ' + book.days.map(shortDay).join(', ')
       : book.status === 'reading' ? 'Started before ' + shortDay(book.first_seen) + '; no reading since' : '';
     const mark = (finished) => api('POST', '/api/me/kindle/' + book.asin + '/finished', { finished }).then((got) => {
-      if (finished) finishedToast(got.finished, book.title); else toast('Marked not finished.');
+      if (finished) finishedToast(got.finished, book.title); else toast('Back to not finished yet.');
       draw(got);
     }).catch(oops);
     return el('div', { class: 'row between gap8' },
@@ -4314,24 +4546,28 @@ function kindlePanel() {
         el('span', { class: 'small dim', text: [book.author, book.unlimited ? 'Kindle Unlimited' : ''].filter(Boolean).join(' · ') }),
         el('span', { class: 'small' + (book.status === 'finished' ? ' ok' : '') }, status, days ? el('span', { class: 'dim', text: ' · ' + days }) : null)),
       book.status === 'finished'
-        ? el('button', { class: 'linkish', type: 'button', text: 'Not finished', 'aria-label': 'Not finished: ' + book.title, onclick: () => mark(false) })
+        ? el('button', { class: 'linkish', type: 'button', text: 'Undo finished', 'aria-label': 'Undo finished: ' + book.title, onclick: () => mark(false) })
         : book.status === 'reading' ? el('button', { class: 'btn sm', type: 'button', text: 'Finished', 'aria-label': 'Finished: ' + book.title, onclick: () => mark(true) }) : null);
   }
   function draw(data) {
     const groups = [['reading', 'Reading'], ['finished', 'Finished'], ['none', 'Not started']].map(([state, name]) => [name, data.books.filter((book) => book.status === state)]);
-    fill(box, head('Kindle', data.last_import ? el('span', { class: 'small dim', text: 'Last brought in ' + niceDate(data.last_import) }) : null),
-      el('p', { class: 'small dim', text: 'Amazon only gives out how far you are in each book. Each time you bring a file in, Family Hub notes which books moved on since the last one, so bring one in often (weekly is fine) to see the days you read. Press Finished when you finish one.' }),
-      steps,
-      el('div', { class: 'stack gap6' }, el('h3', { text: 'Or bring in a list of books' }),
-        el('p', { class: 'small dim', text: 'A CSV file with a title for each book, such as the Kindle files in Amazon\'s "Request your data" download. An author and a day finished are used when the file has them.' }),
-        el('div', { class: 'row gap8' }, sheet, el('label', { class: 'small' }, 'Books with no day finished are ', undated))),
-      data.books.length ? groups.filter(([, books]) => books.length).map(([name, books]) => el('div', { class: 'stack gap8' },
+    const first = !data.books.length;
+    fill(box,
+      el('p', { class: 'small dim measure', text: first
+        ? 'Amazon only gives out how far you are in each book, so a small script reads that from your Kindle library page and saves it as a file. Bring a file in every week or so and Family Hub works out the days you read.'
+        : 'Bring a newer file in every week or so: the books that moved on since the last one get that day as a day you read. Press Finished when you finish one.' }),
+      el('p', { class: 'small phone-only', role: 'note', text: 'This part needs a computer: the script runs in a computer browser. Books already brought in are listed below.' }),
+      // Set-up is open the first time, then folds to one line.
+      el('details', Object.assign({ class: 'kd-how' }, first ? { open: true } : {}),
+        el('summary', { text: first ? 'Set it up on a computer' : 'Bring in a newer file' + (data.last_import ? ' (last one ' + niceDate(data.last_import) + ')' : '') }),
+        steps),
+      first ? null : groups.filter(([, books]) => books.length).map(([name, books]) => el('div', { class: 'stack gap8' },
         el('h3', { text: name + ' (' + books.length + ')' }),
         el('div', { class: 'list' }, (name === 'Not started' ? books.slice(0, 8) : books).map(bookLine)),
-        name === 'Not started' && books.length > 8 ? el('p', { class: 'small dim', text: 'And ' + (books.length - 8) + ' more. All of them are in the library search, marked Kindle.' }) : null))
-        : el('p', { class: 'small dim', text: 'No Kindle books here yet. Follow the steps above.' }));
+        name === 'Not started' && books.length > 8 ? el('p', { class: 'small dim' }, 'And ' + (books.length - 8) + ' more. All of them are in the ',
+          el('a', { href: '#/library', text: 'Library' }), ', under Show, On Kindle.') : null)));
   }
-  api('GET', '/api/me/kindle').then(draw).catch((err) => { fill(box, head('Kindle'), el('p', { class: 'small bad', text: err.message })); });
+  api('GET', '/api/me/kindle').then(draw).catch((err) => { if (!(err instanceof Stale)) fill(box, el('p', { class: 'small bad', text: err.message })); });
   return box;
 }
 

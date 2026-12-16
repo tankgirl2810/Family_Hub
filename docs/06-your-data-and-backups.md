@@ -14,7 +14,7 @@
 | Goodreads links | Family Hub | **Not** in the backup file, to keep them private. Reading history taken from Goodreads is. Paste the link in again after a restore ([guide 11](11-goodreads.md)) |
 | Book file tags, synopsis, covers | The Calibre library | Family Hub reads them and leaves out clutter; a snapshot of the tidied tags goes into every backup |
 | Reading history and position | Family Hub | |
-| "My books" lists | Family Hub | In the backup file as `shelves` |
+| "My list" lists | Family Hub | In the backup file as `shelves` |
 | Devices and Kindle addresses | Family Hub | Not in the backup file; copy `stack/bookhub` to keep them |
 | Series by chapter: the chapters, what is followed, what is read | The series server, in `stack/series` and `stack/suwayomi` | Not in the backup file. Copy both folders; see [guide 13](13-manga-and-series-by-chapter.md) |
 | Connection settings (Prowlarr key, mail password) | Family Hub | Not in the backup file, never shown again once saved |

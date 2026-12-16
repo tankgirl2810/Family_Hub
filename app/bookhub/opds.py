@@ -2,20 +2,20 @@
 
 Readest, KOReader and most other reading apps can add an "OPDS catalogue".
 Point one at  http://<book hub>/opds  and sign in with the profile name and
-the profile's sync password. "My books" lists what that person has chosen;
+the profile's sync password. "My list" lists what that person has chosen;
 the whole library can be browsed and searched as well.
 
 A comic series (graphic novels and manga volumes, CBZ or CBR) is one entry, not one per volume. Its download
 is one EPUB with a contents entry for each volume (comicbook.py), so a reading app shows one book you can
 jump around in, from the first volume to the last; the same pages as one CBZ are offered too. Choosing any
-volume for My books brings the whole series.
+volume for My list brings the whole series.
 
-A series followed chapter by chapter (series.py) can be put in My books as well: it comes as the CBZ parts the
+A series followed chapter by chapter (series.py) can be put in My list as well: it comes as the CBZ parts the
 server keeps (chapterfile.py), with a contents entry per chapter, and when new chapters arrive the last part comes
 again, longer. Only the CBZ is offered: Readest's auto-download picks an EPUB over a CBZ whenever both are there.
 
 A joined series can take minutes to put together, so it is made in the background and kept. Until it is
-ready, My books lists the series without a download (Readest looks again every few minutes) and asking for
+ready, My list shows the series without a download (Readest looks again every few minutes) and asking for
 the file answers "try again shortly". A long series comes in parts of about 1 GB, never splitting a volume,
 since a tablet's reading app cannot open a much bigger book; a new volume only changes the last part.
 Every joined book is recorded (joined.py) so the reading app's progress in it reaches the volumes.
@@ -150,7 +150,7 @@ log = logging.getLogger("bookhub")
 
 def fetched(hub, who, item, version):
     """Note that this person's reading app downloaded an item (a book, or one part of a joined series) in this
-    version. My books compares it with the version now offered."""
+    version. My list compares it with the version now offered."""
     if who and who != "guest":
         db.kv_set(hub.con(), "fetched:%d:%s" % (who["id"], item), json.dumps({"version": str(version), "at": db.now()}))
 
@@ -289,7 +289,7 @@ def _parts_of(hub, name):
 
 
 def _series_entry(feed, item, hub, prepare=False):
-    """One entry per part (most series have one). prepare: start making the books not ready yet (My books)."""
+    """One entry per part (most series have one). prepare: start making the books not ready yet (My list)."""
     parts = _split(hub, item["volumes"])
     for part_no, volumes in enumerate(parts, 1):
         _series_part_entry(feed, item["series"], volumes, part_no, len(parts), hub, prepare)
@@ -404,13 +404,13 @@ def root(who):
     hub = current_app.hub
     feed = _feed("Family Hub · " + who["name"], "/opds", NAV)
     # sneaky but important: Readest's auto-download follows whichever feed is marked "sort/new". we point that at
-    # My books, so only books someone actually CHOSE turn up by themselves, not the whole 2000-book library.
+    # My list, so only books someone actually CHOSE turn up by themselves, not the whole 2000-book library.
     # the title dodges words like "newest" too, because some apps sniff for those as well
-    ET.SubElement(feed, "link", {"rel": "http://opds-spec.org/sort/new", "href": "/opds/mine", "type": ACQ, "title": "My books"})
+    ET.SubElement(feed, "link", {"rel": "http://opds-spec.org/sort/new", "href": "/opds/mine", "type": ACQ, "title": "My list"})
     shelved = [book for book in map(hub.library.by_key, hub.devices.shelf(who["id"])) if book]
     mine = len(without_comics(hub, shelved) if comics_elsewhere(hub) else shelved)
     for title, href, text in (
-        ("My books", "/opds/mine", "%d chosen for %s" % (mine, who["name"])),
+        ("My list", "/opds/mine", "%d chosen for %s" % (mine, who["name"])),
         ("The whole family library", "/opds/all", "%d books, the last added first" % len(_books_here(hub))),
     ):
         entry = ET.SubElement(feed, "entry")
@@ -424,7 +424,7 @@ def root(who):
 
 def comics_elsewhere(hub):
     """True when graphic novels and series by chapter are read in a comic app from Komga (COMICS_APP=paperback),
-    so the book-reading app's My books leaves them out rather than download them a second time."""
+    so the book-reading app's My list leaves them out rather than download them a second time."""
     return hub.config.comics_app == "paperback"
 
 
@@ -447,9 +447,9 @@ def mine(who):
     shelf = hub.devices.shelf(who["id"])
     books = [book for book in (hub.library.by_key(key) for key in sorted(shelf, key=shelf.get, reverse=True)) if book]
     if comics_elsewhere(hub):
-        return _book_feed("My books", "/opds/mine", _gather(without_comics(hub, books), hub.library.books()), prepare=True)
-    # Series followed chapter by chapter that this person put in My books come first.
-    return _book_feed("My books", "/opds/mine", _my_chapter_series(hub, who) + _gather(books, hub.library.books()), prepare=True)
+        return _book_feed("My list", "/opds/mine", _gather(without_comics(hub, books), hub.library.books()), prepare=True)
+    # Series followed chapter by chapter that this person put in My list come first.
+    return _book_feed("My list", "/opds/mine", _my_chapter_series(hub, who) + _gather(books, hub.library.books()), prepare=True)
 
 
 @bp.get("/all")
@@ -549,7 +549,7 @@ def series_file(who):
 
 
 def _my_chapter_series(hub, who):
-    """The series followed chapter by chapter in this person's My books, as the series server describes them."""
+    """The series followed chapter by chapter in this person's My list, as the series server describes them."""
     from . import series
     if not hub.series.configured or (who["role"] != "admin" and who["id"] in series.blocked_ids(hub)):
         return []
@@ -638,7 +638,7 @@ def _state(target):
 
 
 def series_status(hub, vols):
-    """Where each part of a comic series stands, for My books: [{title, state, percent, error}].
+    """Where each part of a comic series stands, for My list: [{title, state, percent, error}].
     state: "ready", "making", "waiting" (not started) or "failed". Starts the parts not started yet."""
     parts = _split(hub, vols)
     statuses = []
