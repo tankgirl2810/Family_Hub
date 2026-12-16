@@ -130,6 +130,10 @@ person is fine. Someone without a Kindle skips this section.
 **If the chain is more trouble than it is worth:** use **Dashboard → Add a
 book read elsewhere**. Typing a title when you finish a Kindle book takes a
 few seconds and gives the same stats.
+You can give the day you finished it and a rating. If the family
+can find new books ([guide 5](05-finding-new-books.md)), the hub then looks
+for a copy once a day for a week and offers it on the Dashboard; nothing is
+downloaded until you press **Save a copy**.
 
 ## What "syncing together" covers
 

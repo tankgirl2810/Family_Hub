@@ -28,6 +28,7 @@ from . import librarymanager  # its refusals, for the duplicates queue
 from . import aihelper  # a model at home that reads first pages; its admin card
 from . import peek  # a look inside a book's first pages, next to its details
 from . import player  # watching inside the hub: Jellyfin's video passed through
+from . import outsidecopy  # books read elsewhere, looked for so a copy can be saved to the server
 
 bp = Blueprint("api", __name__, url_prefix="/api")
 
@@ -878,12 +879,63 @@ def add_outside(who):
     if percent is None and data.get("percent") not in (None, ""):
         return fail("The percent read should be a number.")
     finished = data.get("finished")
-    hub().save_reading(
+    finished = finished.strip() if isinstance(finished, str) else ""
+    if finished:
+        try:
+            if date.fromisoformat(finished) > date.today():
+                return fail("The date finished cannot be in the future.")
+        except ValueError:
+            return fail("The date finished should be a day, such as 2026-03-14.")
+    rating = number(data.get("rating"), int)
+    if data.get("rating") not in (None, "") and (rating is None or not 0 <= rating <= 5):
+        return fail("The rating should be from 1 to 5 stars.")
+    family_hub = hub()
+    family_hub.save_reading(
         who["id"], key, status=status, source="manual", percent=percent,
-        finished=finished if isinstance(finished, str) and finished else None, title=title, author=author,
+        finished=finished or None, title=title, author=author,
         pages=pages if pages and pages > 0 else None,
     )
-    return jsonify({"ok": True, "book_key": key})
+    if rating:
+        family_hub.set_rating(key, who["id"], rating)
+    # no copy on the server: the background jobs look for one, and offer it on the Dashboard
+    looking = not match and can_request(who) and family_hub.config.discover_configured
+    if looking:
+        outsidecopy.queue(family_hub, who["id"], key, title, author)
+    return jsonify({"ok": True, "book_key": key, "looking": bool(looking)})
+
+
+@bp.get("/me/outside/copies")
+@profile_only
+def outside_copies(who):
+    """Copies found for books this person read elsewhere, and the titles still being looked for."""
+    return jsonify(outsidecopy.mine(hub(), who["id"]))
+
+
+@bp.post("/me/outside/copies/save")
+@profile_only
+def outside_copy_save(who):
+    """Send the copy that was found to the download client, as a search on Find new books would."""
+    if not can_request(who):
+        return fail("This profile cannot download new books.", 403)
+    family_hub = hub()
+    try:
+        pick = outsidecopy.save(family_hub, who["id"], str((request.get_json(silent=True) or {}).get("book_key") or ""))
+    except LookupError as exc:
+        return fail(str(exc.args[0]), 404)
+    except integrations.IntegrationError as exc:
+        return fail(str(exc), 502)
+    con = family_hub.con()
+    con.execute("INSERT INTO requests(profile_id, title, indexer, guid, status, created) VALUES(?,?,?,?,?,?)",
+                (who["id"], pick["title"][:300], pick["indexer"][:80], str(pick["guid"])[:500], "sent", db.now()))
+    con.commit()
+    return jsonify({"ok": True, "title": pick["title"]})
+
+
+@bp.post("/me/outside/copies/dismiss")
+@profile_only
+def outside_copy_dismiss(who):
+    outsidecopy.dismiss(hub(), who["id"], str((request.get_json(silent=True) or {}).get("book_key") or ""))
+    return jsonify({"ok": True})
 
 
 @bp.get("/me/kindle")

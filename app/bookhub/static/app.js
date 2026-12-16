@@ -4102,14 +4102,46 @@ async function pageDashboard(sub) {
 
   const oTitle = el('input', { type: 'text' }), oAuthor = el('input', { type: 'text' }), oPages = el('input', { type: 'number', min: 1 });
   const oStatus = el('select', {}, el('option', { value: 'finished', text: 'Finished' }), el('option', { value: 'reading', text: 'Reading now' }));
+  // The day it was finished: today unless another is picked, never a day still to come.
+  const day = new Date(), today = day.getFullYear() + '-' + String(day.getMonth() + 1).padStart(2, '0') + '-' + String(day.getDate()).padStart(2, '0');
+  const oFinished = el('input', { type: 'date', max: today, value: today });
+  const oRating = el('select', {}, el('option', { value: '', text: 'Not rated' }),
+    [5, 4, 3, 2, 1].map((stars) => el('option', { value: stars, text: plural(stars, 'star') })));
+  const finishedField = field('Date finished', oFinished);
+  oStatus.onchange = () => { finishedField.hidden = oStatus.value !== 'finished'; };
+  // Copies of books read elsewhere that the hub found on the download sites; nothing is fetched until Save is pressed.
+  const copies = el('div', { class: 'stack' });
+  async function drawCopies() {
+    const data = await api('GET', '/api/me/outside/copies');
+    const answer = (book, path, done) => async (event) => {
+      event.target.disabled = true;
+      try { await api('POST', '/api/me/outside/copies/' + path, { book_key: book.book_key }); toast(done); } catch (err) { oops(err); }
+      drawCopies().catch(oops);
+    };
+    fill(copies,
+      data.found.length ? el('div', { class: 'list' }, data.found.map((book) => el('div', { class: 'row between' },
+        el('div', { class: 'stack gap6' },
+          el('strong', { text: 'A copy of ' + book.title + ' can be saved to the server' }),
+          el('span', { class: 'small dim', text: book.release.title + (book.release.format ? ' · ' + book.release.format : '') + (book.release.indexer ? ' · ' + book.release.indexer : '') })),
+        el('div', { class: 'row' },
+          el('button', { class: 'btn sm pri', type: 'button', text: 'Save a copy', onclick: answer(book, 'save', 'Sent to the download client. It joins the library when it arrives.') }),
+          el('button', { class: 'btn sm', type: 'button', text: 'No thanks', 'aria-label': 'Do not save a copy of ' + book.title, onclick: answer(book, 'dismiss', 'Left as it is.') }))))) : null,
+      data.looking.length ? el('p', { class: 'small dim', role: 'status',
+          text: 'Looking for a copy to save to the server: ' + data.looking.join(', ') + '. A book is looked for once a day for a week.' }) : null);
+  }
   const outside = el('form', { class: 'panel cut', onsubmit: async (event) => {
     event.preventDefault();
-    try { await api('POST', '/api/me/outside', { title: oTitle.value, author: oAuthor.value, pages: oPages.value,
-        status: oStatus.value }); toast('Added.'); pageDashboard(); } catch (err) { oops(err); }
+    try {
+      const added = await api('POST', '/api/me/outside', { title: oTitle.value, author: oAuthor.value, pages: oPages.value,
+        status: oStatus.value, finished: oStatus.value === 'finished' ? oFinished.value : '', rating: oRating.value });
+      toast(added.looking ? 'Added. The hub will look for a copy to save to the server.' : 'Added.'); pageDashboard();
+    } catch (err) { oops(err); }
   } }, head('Add a book read elsewhere'),
     el('p', { class: 'small dim', text: 'For Kindle Unlimited, paper books or anything else outside the family library.' }),
     el('div', { class: 'row end' }, field('Title', oTitle), field('Author', oAuthor), field('Pages (optional)', oPages), field('Status', oStatus),
+      finishedField, field('My rating (optional)', oRating),
       el('button', { class: 'btn pri', type: 'submit', text: 'Add book' })),
+    copies,
     appState.me.tracker_linked ? el('div', { class: 'row' }, el('button', { class: 'btn', type: 'button', text: 'Update from Hardcover now', onclick: async () => {
       try { const result = await api('POST', '/api/me/tracker-sync'); toast(plural(result.updated, 'book') + ' updated.'); pageDashboard(); } catch (err) { oops(err); }
     } })) : null);
@@ -4143,6 +4175,7 @@ async function pageDashboard(sub) {
     kindlePanel(),
     outside);
   await drawTrend();
+  drawCopies().catch(() => {});  // the form works without it
 }
 
 // Kindle: the books in this person's Kindle library and a diary of the days each one moved on. Amazon gives

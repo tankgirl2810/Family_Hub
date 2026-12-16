@@ -288,6 +288,8 @@ class Hub:
             finished = finished or (old["finished"] if old else None) or today
         else:
             finished = None
+        if finished and started > finished:  # finished on a day given afterwards: it was not started later than that
+            started = finished
         con.execute(
             "INSERT INTO reading(book_key, profile_id, status, percent, started, finished, source, device, progress, updated) "
             "VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(book_key, profile_id) DO UPDATE SET "
@@ -980,7 +982,7 @@ def chores_due(hub, app, tick):
     """[(what failing would mean, job)] for this minute, in the order they run. tick counts minutes since start-up,
     so "tick % 10 == 5" means every ten minutes, five minutes in. the odd offsets are on purpose: they stop the
     slow jobs all piling onto the same minute."""
-    from . import bookswap, mediaswap, chapterfile, integrations, joined, komga, kosync, recommend, visuals, watchlist
+    from . import bookswap, mediaswap, chapterfile, integrations, joined, komga, kosync, outsidecopy, recommend, visuals, watchlist
     chores = []
 
     def every(minutes, offset, what, job):
@@ -1081,6 +1083,8 @@ def chores_due(hub, app, tick):
     every(5, 2, "could not pass the VPN's port to qBittorrent", hub.media.sync_vpn_port)  # a reconnect can change it
     # a few watchlist entries that are due another look (each every six hours)
     always("could not check the watchlists", lambda: watchlist.run(hub))
+    # books read elsewhere: is anyone sharing a copy that could be saved to the server? one book a minute
+    always("could not look for copies of books read elsewhere", lambda: outsidecopy.run(hub))
     # new visuals from the household's GitHub repository, checked hourly
     always("could not check for new visuals", lambda: visuals.sync(hub))
     # downloads nobody is sharing wait at the back of the line

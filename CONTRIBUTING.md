@@ -54,6 +54,7 @@ The demo library is rebuilt whenever the `demo` folder is missing.
 | `app/bookhub/tabletop.py` | Game books: the Tabletop view (Game › Edition › Product line), nested tags, and the tags each profile hides from its own feed |
 | `app/bookhub/search.py` | The library search: terms with +, − and "or", which fields they look in, and how they combine |
 | `app/bookhub/anilist.py` | Manga and manhwa suggestions from AniList readers' recommendations for the series a person enjoyed |
+| `app/bookhub/outsidecopy.py` | Books read elsewhere: looking for a shared copy in the background, and offering it on the Dashboard to save to the server |
 | `app/bookhub/bookswap.py` | A book download whose sharers have gone is swapped for a shared copy of the same book after half an hour |
 | `app/bookhub/chapterfile.py` | Series followed chapter by chapter, joined into comic files (CBZ) with a chapter list, in parts, as chapters arrive |
 | `app/bookhub/joined.py` | Joined series books: recording each one, and passing a reading app's progress in it on to the volumes or chapters |
