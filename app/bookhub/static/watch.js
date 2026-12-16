@@ -592,19 +592,33 @@ const Watch = (() => {
       node.track.mode = 'showing';
       shownSubs = index;
     }
-    const savedSubtitles = () => { try { return localStorage.getItem('watch-subtitles') || ''; } catch (err) { return ''; } };
-    // The language to turn on: the one used last time on this device, else English, else the first there is.
+    const saved = (key) => { try { return localStorage.getItem(key) || ''; } catch (err) { return ''; } };
+    const savedSubtitles = () => saved('watch-subtitles');
+    // One language often comes several times over: the full words, a "forced" set with only the signs and songs
+    // (a dozen lines in a whole episode), and one for the hard of hearing. The full words come first.
+    function bestSubtitles(test) {
+      const order = (entry) => (entry.forced ? 4 : 0) + (entry.hi ? 2 : 0) + (entry.main ? 0 : 1);
+      let best = -1;
+      info.subtitles.forEach((entry, index) => { if (test(entry) && (best < 0 || order(entry) < order(info.subtitles[best]))) best = index; });
+      return best;
+    }
+    // The subtitles to turn on: the very ones used last time on this device, else the best in that language,
+    // else English, else the first there is.
     function usualSubtitles(fallBack) {
       const wanted = savedSubtitles();
-      const find = (test) => info.subtitles.findIndex(test);
-      const same = wanted ? find((entry) => entry.lang === wanted) : -1;
+      const label = saved('watch-subtitles-label');
+      const exact = wanted && label ? info.subtitles.findIndex((entry) => entry.lang === wanted && entry.label === label) : -1;
+      const same = exact >= 0 ? exact : (wanted ? bestSubtitles((entry) => entry.lang === wanted) : -1);
       if (same >= 0 || !fallBack) return same;
-      const english = find((entry) => /^en/i.test(entry.lang));
+      const english = bestSubtitles((entry) => /^en/i.test(entry.lang));
       return english >= 0 ? english : 0;
     }
     function pickSubtitles(index, fromMenu) {
       showSubtitles(index);
-      try { localStorage.setItem('watch-subtitles', index < 0 ? '' : (info.subtitles[index].lang || 'on')); } catch (err) { /* private browsing */ }
+      try {
+        localStorage.setItem('watch-subtitles', index < 0 ? '' : (info.subtitles[index].lang || 'on'));
+        localStorage.setItem('watch-subtitles-label', index < 0 ? '' : info.subtitles[index].label);
+      } catch (err) { /* private browsing */ }
       drawMenus(); closeMenus();
       if (fromMenu) subsBtn.focus();
     }

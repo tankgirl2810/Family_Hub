@@ -176,12 +176,22 @@ def test_a_browser_that_plays_hevc_is_not_made_to_wait_for_a_conversion(client, 
 def test_subtitles_in_words_are_offered_and_pictures_are_left_out(client, jellyfin):
     login(client, "Nan")
     play = start(client).get_json()
-    assert play["subtitles"] == [{"index": 3, "label": "English - SRT", "lang": "eng",
+    assert play["subtitles"] == [{"index": 3, "label": "English - SRT", "lang": "eng", "forced": False, "hi": False, "main": False,
                                   "url": "/api/media/play/%s/subs/%s/3.vtt" % (FILM, SOURCE)}]
     words = client.get(play["subtitles"][0]["url"])
     assert words.status_code == 200 and words.mimetype == "text/vtt"
     assert "G'day? Are you sure?\n" in words.get_data(as_text=True)  # the words exactly as they came, question marks and all
     assert jellyfin.asked("GET", "/Videos/%s/%s/Subtitles/3/0/Stream.vtt" % (FILM, SOURCE))
+
+
+def test_subtitles_for_only_the_signs_are_told_apart_from_the_full_ones():
+    # one language several times over (an anime with a dub): the player turns on the full words, not the dozen forced lines
+    kinds = [(player._forced(stream), player._hard_of_hearing(stream)) for stream in (
+        {"Title": "English (Forced)", "IsForced": True}, {"Title": "English", "IsDefault": True},
+        {"Title": "English (SDH)"}, {"Title": "English (Dub)"}, {"Title": "Signs & Songs"},
+        {"Title": None, "IsHearingImpaired": True}, {"Title": "Hindi"}, {})]
+    assert kinds == [(True, False), (False, False), (False, True), (False, False), (True, False),
+                     (False, True), (False, False), (False, False)]
 
 
 def test_another_language_is_played_as_a_converted_stream(client, jellyfin):
