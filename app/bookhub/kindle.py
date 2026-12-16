@@ -9,6 +9,9 @@ a day the book was read: the diary only knows what changed between two files, so
 bringing a file in weekly shows as one day a week. Amazon does not say how long a book is, so a place cannot
 become a percentage, and "finished" is pressed by the reader. A started book goes on their reading list
 ("Reading"), with the Kindle as where it was read.
+
+A book typed in under Add a book read elsewhere can be marked as a Kindle one too (kindle_marks). The mark stays
+when the library later gets a copy, so the book keeps saying it came from Kindle.
 """
 import re
 from datetime import date
@@ -18,6 +21,7 @@ from . import db
 SOURCE = "kindle"
 ASIN = re.compile(r"^[A-Z0-9]{10}$")
 MOST = 5000  # books in one file; a library past this is not a Kindle library
+TITLE_MARK = re.compile(r"\s*\[kindle\]\s*$", re.I)  # "Emma [Kindle]": a Kindle book, said in the title
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS kindle_books (
@@ -29,6 +33,10 @@ CREATE TABLE IF NOT EXISTS kindle_books (
 CREATE TABLE IF NOT EXISTS kindle_seen (
     profile_id INTEGER NOT NULL, asin TEXT NOT NULL, day TEXT NOT NULL, position INTEGER NOT NULL,
     PRIMARY KEY (profile_id, asin, day)
+);
+CREATE TABLE IF NOT EXISTS kindle_marks (
+    profile_id INTEGER NOT NULL, book_key TEXT NOT NULL,
+    PRIMARY KEY (profile_id, book_key)
 );
 """
 
@@ -116,6 +124,178 @@ def bring_in(hub, profile_id, payload, today=None):
     return counts
 
 
+# ------------------------------------------------- a spreadsheet of Kindle books
+
+# Amazon's "Request your data" files (and lists people keep) name their columns in different ways, so the
+# columns are found by what they are called. One row a book, or many (a row for each time it was read).
+COLUMNS = {
+    "title": ("title", "product name", "productname", "book title", "book", "name"),
+    "author": ("author", "authors", "author name", "book author"),
+    "finished": ("date finished", "finished", "date read", "read date", "completion date", "completed", "date completed",
+                 "end date", "end time", "end timestamp", "last read", "last read date"),
+    "status": ("status", "reading status", "read status", "state"),
+}
+SHEET_MOST = 20000  # rows; a list past this is not one person's reading
+
+
+def _column(names, wanted):
+    return next((index for name in wanted for index, found in enumerate(names) if found == name), None)
+
+
+def _day(text):
+    """"2025-10-15T08:00:00Z" or "2025/10/15" as 2025-10-15; anything that is not plainly a day in the past is no day."""
+    found = re.match(r"\s*(\d{4})[-/](\d{1,2})[-/](\d{1,2})", text or "")
+    if not found:
+        return ""
+    try:
+        day = date(*(int(part) for part in found.groups()))
+    except ValueError:
+        return ""
+    return day.isoformat() if day <= date.today() else ""
+
+
+def _status(text):
+    text = (text or "").strip().lower()
+    if not text:
+        return ""
+    if "not" in text or "dnf" in text or "abandon" in text or "gave up" in text:
+        return "dnf"
+    if "reading" in text or "progress" in text or "current" in text:
+        return "reading"
+    return "finished" if "finish" in text or "complete" in text or "read" in text else ""
+
+
+def read_sheet(text):
+    """The books in a CSV file: [{title, author, finished, status}], one for each title, with the latest day
+    it was finished. status is "" when the file does not say. Raises KindleError for a file with no titles."""
+    import csv
+    import io
+    if not isinstance(text, str) or not text.strip():
+        raise KindleError("That file is empty.")
+    text = text.lstrip("\ufeff")
+    try:
+        dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t")
+    except csv.Error:
+        dialect = csv.excel
+    rows = list(csv.reader(io.StringIO(text), dialect))
+    if len(rows) > SHEET_MOST:
+        raise KindleError("That file has more rows than one person's reading.")
+    names = [re.sub(r"[\s_\-.]+", " ", name).strip().lower() for name in (rows[0] if rows else [])]
+    at = {what: _column(names, wanted) for what, wanted in COLUMNS.items()}
+    if at["title"] is None:
+        raise KindleError("That file has no column of book titles. Its columns are: %s. A file with a Title or Product Name "
+                          "column is needed." % (", ".join(name for name in names if name)[:300] or "none"))
+    cell = lambda row, what: row[at[what]].strip() if at[what] is not None and at[what] < len(row) else ""  # noqa: E731
+    books = {}
+    for row in rows[1:]:
+        title = db.clean_tag(re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", cell(row, "title")))[:300]  # no "(Series Book 3)"
+        if not title or title.lower() in ("not available", "n/a", "unknown"):
+            continue
+        book = books.setdefault(db.key_slug(title), {"title": title, "author": "", "finished": "", "status": ""})
+        book["author"] = book["author"] or db.clean_tag(fix_author(cell(row, "author")))[:300]
+        book["finished"] = max(book["finished"], _day(cell(row, "finished")))
+        book["status"] = _status(cell(row, "status")) or book["status"]
+    if not books:
+        raise KindleError("No books in that file.")
+    return list(books.values())
+
+
+def split_mark(title):
+    """("Emma", True) for "Emma [Kindle]": the way a book is marked as a Kindle one by something that can only
+    send a title. Anything else comes back as it is, with False."""
+    plain = TITLE_MARK.sub("", title or "")
+    return (plain.strip() or title, True) if plain != (title or "") else (title, False)
+
+
+def mark(hub, profile_id, book_key, on=True):
+    """Note (or stop noting) that this person read a book on Kindle. For books typed in, not ones from the export file."""
+    con = hub.con()
+    ready(con)
+    if on:
+        con.execute("INSERT OR IGNORE INTO kindle_marks(profile_id, book_key) VALUES(?,?)", (profile_id, book_key))
+    else:
+        con.execute("DELETE FROM kindle_marks WHERE profile_id=? AND book_key=?", (profile_id, book_key))
+    con.commit()
+    hub.touch()
+
+
+def imported(hub, profile_id):
+    """The keys of the books that came from this person's export file. Those are changed by the next file, not by hand."""
+    con = hub.con()
+    ready(con)
+    return {row["book_key"] for row in con.execute("SELECT book_key FROM kindle_books WHERE profile_id=?", (profile_id,))}
+
+
+def _move(con, old, new, profile_id=None):
+    """Everything recorded for one book key goes to another: for everybody, or for one profile."""
+    who, args = (" AND profile_id=?", (profile_id,)) if profile_id else ("", ())
+    for table in ("kindle_books", "kindle_marks", "reading", "ratings", "personal_tags"):
+        # OR IGNORE: if the other book already has a row, that one wins and ours is swept by the DELETE
+        con.execute("UPDATE OR IGNORE %s SET book_key=? WHERE book_key=?%s" % (table, who), (new, old) + args)
+        if table != "kindle_books":  # one Kindle book each: a second edition with the same title keeps its own row
+            con.execute("DELETE FROM %s WHERE book_key=?%s" % (table, who), (old,) + args)
+
+
+def adopt_title_marks(hub):
+    """Books added with "[Kindle]" at the end of the title, before there was a way to say so: the title loses
+    it and the book is marked as a Kindle one for whoever added it. Returns how many were put right."""
+    from . import outsidecopy
+    con = hub.con()
+    ready(con)
+    known = {db.make_key(book["title"], book["author"]): book["key"] for book in hub.library.books()}
+    done = 0
+    for row in con.execute("SELECT * FROM book_meta WHERE title LIKE '%[kindle]%'").fetchall():
+        title, marked = split_mark(row["title"])
+        if not marked:
+            continue
+        key = db.make_key(title, row["author"])
+        key = known.get(key, key)
+        if key == row["book_key"]:
+            continue
+        hub.ensure_meta(key, title, row["author"], pages=row["pages"], source="library" if key in known.values() else "outside")
+        readers = {found["profile_id"] for table in ("reading", "ratings")
+                   for found in con.execute("SELECT profile_id FROM %s WHERE book_key=?" % table, (row["book_key"],))}
+        _move(con, row["book_key"], key)
+        for profile_id in readers:
+            con.execute("INSERT OR IGNORE INTO kindle_marks(profile_id, book_key) VALUES(?,?)", (profile_id, key))
+        con.execute("DELETE FROM book_meta WHERE book_key=?", (row["book_key"],))
+        con.commit()
+        outsidecopy.rekey(hub, row["book_key"], key, title, row["author"], in_library=key in known.values())
+        done += 1
+    if done:
+        hub.touch()
+    return done
+
+
+def reconcile(hub):
+    """A Kindle book may since have been added to the library, under the library's own key. Move what was
+    recorded for it (the Kindle entry, reading, rating, own tags) onto the library's book, so it stops being
+    listed as "on Kindle only". Returns how many moved."""
+    from . import outsidecopy
+    con = hub.con()
+    ready(con)
+    keys = hub.library.keys()
+    known = {db.make_key(book["title"], book["author"]): book["key"] for book in hub.library.books()}
+    moved = 0
+    rows = con.execute("SELECT book_key, title, author FROM kindle_books UNION "
+                       "SELECT k.book_key, m.title, m.author FROM kindle_marks k JOIN book_meta m ON m.book_key=k.book_key").fetchall()
+    for row in rows:
+        if row["book_key"] in keys:
+            continue
+        first = re.split(r"\s*&\s*", row["author"])[0]
+        new = next((known[key] for key in (db.make_key(row["title"], row["author"]),
+                                           db.make_key(outsidecopy.plain_title(row["title"]), first)) if key in known), None)
+        if not new or new == row["book_key"]:
+            continue
+        hub.ensure_meta(new)
+        _move(con, row["book_key"], new)
+        moved += 1
+    con.commit()
+    if moved:
+        hub.touch()
+    return moved
+
+
 def _days_read(rows):
     """The days a book's place moved on, from its diary rows in date order."""
     days, last = [], None
@@ -158,5 +338,7 @@ def keys(hub, profile_id):
     """{book key: (title, author)} of this person's Kindle books, for the library listing."""
     con = hub.con()
     ready(con)
-    return {row["book_key"]: (row["title"], row["author"])
-            for row in con.execute("SELECT book_key, title, author FROM kindle_books WHERE profile_id=?", (profile_id,))}
+    return {row["book_key"]: (row["title"], row["author"]) for row in con.execute(
+        "SELECT book_key, title, author FROM kindle_books WHERE profile_id=? UNION "
+        "SELECT k.book_key, COALESCE(m.title, k.book_key), COALESCE(m.author, '') FROM kindle_marks k "
+        "LEFT JOIN book_meta m ON m.book_key=k.book_key WHERE k.profile_id=?", (profile_id, profile_id))}

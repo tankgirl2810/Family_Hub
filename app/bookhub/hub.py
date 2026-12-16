@@ -982,7 +982,7 @@ def chores_due(hub, app, tick):
     """[(what failing would mean, job)] for this minute, in the order they run. tick counts minutes since start-up,
     so "tick % 10 == 5" means every ten minutes, five minutes in. the odd offsets are on purpose: they stop the
     slow jobs all piling onto the same minute."""
-    from . import bookswap, mediaswap, chapterfile, integrations, joined, komga, kosync, outsidecopy, recommend, visuals, watchlist
+    from . import bookswap, mediaswap, chapterfile, integrations, joined, kindle, komga, kosync, outsidecopy, recommend, visuals, watchlist
     chores = []
 
     def every(minutes, offset, what, job):
@@ -1068,6 +1068,8 @@ def chores_due(hub, app, tick):
     # a film or TV download nobody is sharing: back of the line after two hours, another version after six
     always("could not look at stuck film and TV downloads", lambda: mediaswap.run(hub))
     every(10, 3, "could not match Goodreads books that arrived", lambda: goodreads.reconcile(hub))
+    every(10, 4, "could not match Kindle books that arrived", lambda: kindle.reconcile(hub))
+    every(10, 1, "could not tidy books marked [Kindle] in the title", lambda: kindle.adopt_title_marks(hub))
     every(10, 7, "could not start the Komga sync", lambda: komga.start(hub, app))  # graphic novels and chapters, for Paperback
     always("could not send books to devices", hub.devices.send_queued)
     always("could not look books up in catalogues", lambda: hub.catalogues.run(limit=4))  # a few a minute, not hammered

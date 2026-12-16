@@ -330,6 +330,27 @@ def suits(source, book, kind):
     return kind == kinds.GRAPHIC or bool(set(book["formats"]) & COMIC_FORMATS)
 
 
+PAGES = "pages"  # in tag_lookups: when a Kindle book's page count was last asked for
+
+
+def kindle_books(hub):
+    """Books somebody read on Kindle that the library has no copy of, dressed as the catalogues expect a book.
+    They are looked up too (genre tags and a page count), copy or no copy."""
+    from . import kindle
+    con = hub.con()
+    kindle.ready(con)
+    keys = hub.library.keys()
+    books = {}
+    for row in con.execute("SELECT book_key, title, author FROM kindle_books UNION "
+                           "SELECT k.book_key, m.title, m.author FROM kindle_marks k JOIN book_meta m ON m.book_key=k.book_key"):
+        if row["book_key"] not in keys:
+            authors = [name for name in re.split(r"\s*&\s*", row["author"] or "") if name]
+            books.setdefault(row["book_key"], {
+                "key": row["book_key"], "title": row["title"], "author": row["author"] or "", "authors": authors,
+                "isbn": "", "series": "", "publisher": "", "tags": [], "formats": [], "outside": True})
+    return list(books.values())
+
+
 # ------------------------------------------------------------- the lookups
 
 class Catalogues:
@@ -358,8 +379,13 @@ class Catalogues:
             return []
         rows = {(row["book_key"], row["source"]): row for row in self.hub.con().execute("SELECT * FROM tag_lookups")}
         kind_of = self.hub.kind_index()
-        return [book for book in self.hub.library.books()
-                if any(suits(source, book, kind_of.get(book["key"])) and self._due(book["key"], source, rows) for source in sources)]
+        due = [book for book in self.hub.library.books()
+               if any(suits(source, book, kind_of.get(book["key"])) and self._due(book["key"], source, rows) for source in sources)]
+        # then the Kindle books the library lacks: the same tags, and a page count where there is none
+        paged = {row["book_key"] for row in self.hub.con().execute("SELECT book_key FROM book_meta WHERE pages > 0")}
+        return due + [book for book in kindle_books(self.hub)
+                      if any(suits(source, book, None) and self._due(book["key"], source, rows) for source in sources)
+                      or (book["key"] not in paged and "openlibrary" in sources and self._due(book["key"], PAGES, rows))]
 
     def look_up(self, book, force=False):
         """Ask each catalogue about one book. Returns {source: number of tags added}."""
@@ -393,11 +419,40 @@ class Catalogues:
                 "ON CONFLICT(book_key, source) DO UPDATE SET status=excluded.status, note=excluded.note, at=excluded.at",
                 (book["key"], source, status, note, db.now()))
             result[source] = len(found) if status != "error" else None
+        if book.get("outside"):
+            self._pages(book, rows, force)
         con.commit()
         if any(result.values()):
-            self._guess_kind(book)
+            if not book.get("outside"):  # no file to sort
+                self._guess_kind(book)
             hub.touch()
         return result
+
+    def _pages(self, book, rows, force=False):
+        """A page count for a book with no file to count: Open Library's usual length for it, else Google's."""
+        hub, con = self.hub, self.hub.con()
+        row = con.execute("SELECT pages FROM book_meta WHERE book_key=?", (book["key"],)).fetchone()
+        awake = self._awake()
+        if (row and row["pages"]) or "openlibrary" not in awake or not (force or self._due(book["key"], PAGES, rows)):
+            return
+        try:
+            pages = (open_library_doc(book, "key,title,author_name,number_of_pages_median") or {}).get("number_of_pages_median")
+            if not pages and "googlebooks" in awake:
+                pages = (google_books_info(hub.config, book, full=False) or {}).get("pageCount")
+        except LookupError_ as exc:
+            status, note = "error", str(exc)
+            if isinstance(exc, SlowDown):
+                self._resting["openlibrary"] = time.monotonic() + REST_MINUTES * 60
+        else:
+            status, note = ("found" if pages else "none"), ""
+            if isinstance(pages, (int, float)) and pages > 0:
+                hub.ensure_meta(book["key"], book["title"], book["author"], source="outside")
+                con.execute("UPDATE book_meta SET pages=? WHERE book_key=? AND (pages IS NULL OR pages=0)", (int(pages), book["key"]))
+                hub.touch()
+        con.execute(
+            "INSERT INTO tag_lookups(book_key, source, status, note, at) VALUES(?,?,?,?,?) "
+            "ON CONFLICT(book_key, source) DO UPDATE SET status=excluded.status, note=excluded.note, at=excluded.at",
+            (book["key"], PAGES, status, note, db.now()))
 
     def _guess_kind(self, book):
         """A book nobody has sorted may now have tags that say what it is."""

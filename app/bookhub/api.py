@@ -859,49 +859,158 @@ def my_series(who):
     return jsonify({"series": _my_series(hub(), who)})
 
 
-@bp.post("/me/outside")
-@profile_only
-def add_outside(who):
-    """Record a book read somewhere else (for example on Kindle)."""
-    data = request.get_json(silent=True) or {}
-    title = clean(data.get("title"))
+OUTSIDE_STATUSES = ("finished", "reading", "dnf")  # dnf: given up on. Kept, but in none of the reading counts
+
+
+def _outside_fields(data):
+    """What a page sent about a book read elsewhere, checked: ({title, author, kindle, status, ...}, None) or (None, the refusal)."""
+    title, kindle_title = kindle.split_mark(clean(data.get("title")))  # "Emma [Kindle]" is Emma, read on Kindle
+    title = clean(title)
     if not title:
-        return fail("Enter the book's title.")
-    author = clean(data.get("author"))
-    key = db.make_key(title, author)
-    match = next((book for book in hub().library.books() if db.make_key(book["title"], book["author"]) == key), None)
-    if match:
-        key = match["key"]
+        return None, fail("Enter the book's title.")
     status = data.get("status") or "finished"
-    if status not in ("finished", "reading"):
-        return fail("Unknown status.")
+    if status not in OUTSIDE_STATUSES:
+        return None, fail("Unknown status.")
     percent, pages = number(data.get("percent")), number(data.get("pages"), int)
     if percent is None and data.get("percent") not in (None, ""):
-        return fail("The percent read should be a number.")
+        return None, fail("The percent read should be a number.")
     finished = data.get("finished")
     finished = finished.strip() if isinstance(finished, str) else ""
     if finished:
         try:
             if date.fromisoformat(finished) > date.today():
-                return fail("The date finished cannot be in the future.")
+                return None, fail("The date finished cannot be in the future.")
         except ValueError:
-            return fail("The date finished should be a day, such as 2026-03-14.")
+            return None, fail("The date finished should be a day, such as 2026-03-14.")
     rating = number(data.get("rating"), int)
     if data.get("rating") not in (None, "") and (rating is None or not 0 <= rating <= 5):
-        return fail("The rating should be from 1 to 5 stars.")
-    family_hub = hub()
+        return None, fail("The rating should be from 1 to 5 stars.")
+    return {"title": title, "author": clean(data.get("author")), "status": status, "percent": percent,
+            "pages": pages if pages and pages > 0 else None, "finished": finished if status == "finished" else "",
+            "rating": rating, "kindle": kindle_title or data.get("kindle") is True}, None
+
+
+def _save_outside(family_hub, who, fields):
+    """Record one book read elsewhere for this person. Returns (its key, whether a copy is being looked for)."""
+    key = db.make_key(fields["title"], fields["author"])
+    match = next((book for book in family_hub.library.books() if db.make_key(book["title"], book["author"]) == key), None)
+    if match:
+        key = match["key"]
     family_hub.save_reading(
-        who["id"], key, status=status, source="manual", percent=percent,
-        finished=finished or None, title=title, author=author,
-        pages=pages if pages and pages > 0 else None,
-    )
-    if rating:
-        family_hub.set_rating(key, who["id"], rating)
-    # no copy on the server: the background jobs look for one, and offer it on the Dashboard
+        who["id"], key, status=fields["status"], source="manual", percent=fields["percent"],
+        finished=fields["finished"] or None, title=fields["title"], author=fields["author"], pages=fields["pages"])
+    if fields["rating"] is not None:
+        family_hub.set_rating(key, who["id"], fields["rating"])
+    kindle.mark(family_hub, who["id"], key, fields["kindle"])
+    # no copy on the server: the background jobs look for one, and offer it on the Dashboard.
+    # a Kindle book is looked for once a week for as long as it takes, anything else daily for a week
     looking = not match and can_request(who) and family_hub.config.discover_configured
     if looking:
-        outsidecopy.queue(family_hub, who["id"], key, title, author)
-    return jsonify({"ok": True, "book_key": key, "looking": bool(looking)})
+        outsidecopy.queue(family_hub, who["id"], key, fields["title"], fields["author"],
+                          source=outsidecopy.KINDLE if fields["kindle"] else "manual")
+    return key, bool(looking)
+
+
+def _my_outside_book(family_hub, who, key):
+    """This person's own reading of a book the library lacks and no Kindle file lists, or None: the ones Edit and Remove are for."""
+    if not key or key in family_hub.library.keys() or key in kindle.imported(family_hub, who["id"]):
+        return None
+    return next((row for row in family_hub.reading_rows(who["id"]) if row["book_key"] == key), None)
+
+
+@bp.post("/me/outside")
+@profile_only
+def add_outside(who):
+    """Record a book read somewhere else (for example on Kindle)."""
+    fields, refusal = _outside_fields(request.get_json(silent=True) or {})
+    if refusal:
+        return refusal
+    key, looking = _save_outside(hub(), who, fields)
+    return jsonify({"ok": True, "book_key": key, "looking": looking})
+
+
+@bp.post("/me/outside/edit")
+@profile_only
+def edit_outside(who):
+    """Put right a book read elsewhere: its title, author, pages, status, day finished, rating, Kindle or not."""
+    data = request.get_json(silent=True) or {}
+    family_hub = hub()
+    old = _my_outside_book(family_hub, who, str(data.get("book_key") or ""))
+    if not old:
+        return fail("That is not one of the books you added.", 404)
+    fields, refusal = _outside_fields(data)
+    if refusal:
+        return refusal
+    con = family_hub.con()
+    old_key = old["book_key"]
+    key = db.make_key(fields["title"], fields["author"])
+    key = next((book["key"] for book in family_hub.library.books() if db.make_key(book["title"], book["author"]) == key), key)
+    if key != old_key:  # a new title or author is a new key: this person's reading, rating and tags go with it
+        family_hub.ensure_meta(key, fields["title"], fields["author"], pages=fields["pages"],
+                               source="library" if key in family_hub.library.keys() else "outside")
+        kindle._move(con, old_key, key, who["id"])
+        outsidecopy.remove(family_hub, who["id"], old_key)
+    if key not in family_hub.library.keys():  # the library's own details are not ours to change
+        con.execute("UPDATE book_meta SET title=?, author=?, pages=? WHERE book_key=?",
+                    (fields["title"], fields["author"], fields["pages"], key))
+    if fields["status"] != "finished" or fields["finished"]:
+        # leaving the day blank keeps the one there was; a day given replaces it
+        con.execute("UPDATE reading SET finished=NULL WHERE book_key=? AND profile_id=?", (key, who["id"]))
+    con.commit()
+    if fields["rating"] is None:
+        fields["rating"] = 0  # "Not rated" on the edit form takes the rating away
+    key, looking = _save_outside(family_hub, who, fields)
+    return jsonify({"ok": True, "book_key": key, "looking": looking})
+
+
+@bp.post("/me/outside/import")
+@profile_only
+def import_outside(who):
+    """A CSV of Kindle books (Amazon's "Request your data" files, or a list somebody kept). With "save" false it only
+    says what would be brought in. Books this person already has a record of are left as they are."""
+    data = request.get_json(silent=True) or {}
+    undated = data.get("undated") if data.get("undated") in ("dnf", "reading") else "dnf"
+    try:
+        books = kindle.read_sheet(data.get("text"))
+    except kindle.KindleError as exc:
+        return fail(str(exc))
+    family_hub = hub()
+    plain = lambda title: db.key_slug(outsidecopy.plain_title(kindle.split_mark(title or "")[0]))  # noqa: E731
+    have = {plain(row["title"]) for row in family_hub.reading_rows(who["id"])}
+    have |= {plain(title) for title, _ in kindle.keys(family_hub, who["id"]).values()}
+    fresh = [book for book in books if plain(book["title"]) not in have and db.key_slug(book["title"]) not in have]
+    for book in fresh:
+        # the file's own word first; else a day finished means finished, and no day is the choice made on the page
+        book["status"] = book["status"] or ("finished" if book["finished"] else undated)
+    counts = {"books": len(books), "already": len(books) - len(fresh), "new": len(fresh),
+              "finished": sum(1 for book in fresh if book["status"] == "finished"),
+              "reading": sum(1 for book in fresh if book["status"] == "reading"),
+              "dnf": sum(1 for book in fresh if book["status"] == "dnf"),
+              "sample": [book["title"] for book in fresh[:5]], "saved": False}
+    if data.get("save") is True:
+        for book in fresh:
+            _save_outside(family_hub, who, {"title": book["title"], "author": book["author"], "status": book["status"], "percent": None,
+                                            "pages": None, "finished": book["finished"] if book["status"] == "finished" else "",
+                                            "rating": None, "kindle": True})
+        counts["saved"] = True
+    return jsonify(counts)
+
+
+@bp.post("/me/outside/remove")
+@profile_only
+def remove_outside(who):
+    """Take a book read elsewhere off this person's record: the reading, the rating, their own tags."""
+    family_hub = hub()
+    old = _my_outside_book(family_hub, who, str((request.get_json(silent=True) or {}).get("book_key") or ""))
+    if not old:
+        return fail("That is not one of the books you added.", 404)
+    key = old["book_key"]
+    family_hub.save_reading(who["id"], key, status="none")
+    family_hub.set_rating(key, who["id"], 0)
+    family_hub.con().execute("DELETE FROM personal_tags WHERE book_key=? AND profile_id=?", (key, who["id"]))
+    kindle.mark(family_hub, who["id"], key, False)
+    outsidecopy.remove(family_hub, who["id"], key)
+    return jsonify({"ok": True})
 
 
 @bp.get("/me/outside/copies")
@@ -951,6 +1060,10 @@ def bring_in_kindle(who):
     """A file saved by the Kindle export script (static/kindle-export.js)."""
     try:
         counts = kindle.bring_in(hub(), who["id"], request.get_json(silent=True))
+        kindle.reconcile(hub())
+        if can_request(who):  # the ones the library lacks are looked for, once a week each, to save a copy
+            outsidecopy.queue_many(hub(), who["id"], [(book["key"], book["title"], book["author"])
+                                                     for book in kindle.library(hub(), who["id"])["books"] if not book["in_library"]])
     except kindle.KindleError as exc:
         return fail(str(exc))
     return jsonify(dict(counts, **kindle.library(hub(), who["id"])))
@@ -1117,6 +1230,10 @@ def books(who):
     for item in items:
         if item["key"] in mine_on_kindle:
             item["kindle"] = True
+    # the books this person typed in themselves can be edited and removed
+    typed = (set(reading) - set(keys) - kindle.imported(family_hub, pid)) if pid else set()
+    for item in items:
+        item["editable"] = item["key"] in typed and not item["key"].startswith("doc:")
 
     tabletop.annotate(family_hub, items)  # game, edition, role, product line, language
     public = readers.index(family_hub)
@@ -1404,6 +1521,7 @@ def book_detail(who, book_id):
     data["synopsis"] = book["synopsis"]
     data["pubdate"] = book["pubdate"]
     data["goodreads_id"] = goodreads.book_ids(family_hub, pid).get(book["key"], "") if pid else ""
+    data["kindle"] = bool(pid) and book["key"] in kindle.keys(family_hub, pid)  # this person has it on Kindle too
     data["readers"] = readers.index(family_hub).get(book["key"])
     chosen = family_hub.covers.row(book["key"])
     data["own_cover"] = chosen["source"] if chosen else ""
