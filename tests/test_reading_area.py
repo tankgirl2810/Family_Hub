@@ -88,3 +88,66 @@ def test_kosync_shrugs_off_a_body_that_is_not_an_object(client):
     headers = {"x-auth-user": "You", "x-auth-key": hashlib.md5(b"demo").hexdigest()}
     r = client.put("/kosync/syncs/progress", headers=headers, json=["not", "a", "dict"])
     assert r.status_code == 403  # "document not provided", not a crash
+
+
+def test_a_book_read_elsewhere_takes_the_day_finished_and_a_rating(client):
+    login(client, "You")
+    add = lambda **more: client.post("/api/me/outside", json=dict({"title": "North and South", "author": "Elizabeth Gaskell"}, **more))  # noqa: E731
+    assert add(finished="March").status_code == 400
+    assert add(finished="2999-01-01").status_code == 400  # not a day still to come
+    assert add(rating=9).status_code == 400 and add(rating="lots").status_code == 400
+    added = add(finished="2026-03-14", rating=4).get_json()
+    assert added["looking"] is False  # no Prowlarr: nothing to look with
+    book = next(b for b in client.get("/api/books?filter=outside").get_json()["books"] if b["title"] == "North and South")
+    assert book["rating"] == 4
+    with client.application.app_context():
+        row = client.application.hub.con().execute("SELECT started, finished FROM reading WHERE book_key=?", (added["book_key"],)).fetchone()
+    assert row["finished"] == "2026-03-14" and row["started"] == "2026-03-14"  # not started after it was finished
+
+
+def test_a_book_read_elsewhere_is_looked_for_and_only_saved_when_asked(app, client, monkeypatch):
+    from bookhub import integrations, outsidecopy
+    app.hub.config.prowlarr_url, app.hub.config.prowlarr_api_key = "http://prowlarr:9696", "k"
+    release = lambda title, seeders=5, guid="g1": {"guid": guid, "indexer_id": 3, "indexer": "Site", "title": title, "size": 1,  # noqa: E731
+                                                   "seeders": seeders, "protocol": "torrent", "age_days": 1,
+                                                   "format": integrations.guess_format(title)}
+    shared, grabbed = [], []
+    monkeypatch.setattr(integrations, "prowlarr_search", lambda config, query, limit=60: [dict(r) for r in shared])
+    monkeypatch.setattr(integrations, "prowlarr_grab", lambda config, guid, indexer_id: grabbed.append(guid) or True)
+    login(client, "You")
+    added = client.post("/api/me/outside", json={"title": "North and South", "author": "Elizabeth Gaskell"}).get_json()
+    assert added["looking"] is True
+    # a book the library already has is not looked for
+    assert client.post("/api/me/outside", json={"title": "Dracula", "author": "Bram Stoker"}).get_json()["looking"] is False
+    copies = lambda: client.get("/api/me/outside/copies").get_json()  # noqa: E731
+    assert copies() == {"found": [], "looking": ["North and South"]}
+
+    # another book, an audiobook and a copy nobody shares are not it
+    shared[:] = [release("Elizabeth Gaskell - Wives and Daughters epub"), release("Elizabeth Gaskell - North and South m4b"),
+                 release("Elizabeth Gaskell - North and South epub", seeders=0), release("John Jakes - North and South epub")]
+    with app.app_context():
+        assert outsidecopy.run(app.hub) == 1 and outsidecopy.run(app.hub) == 0  # looked for once, then not for a day
+    assert copies()["found"] == [] and not grabbed
+
+    shared.append(release("Elizabeth Gaskell - North and South (retail) (epub)", guid="g2"))
+    with app.app_context():
+        state = outsidecopy._load(app.hub)
+        for entry in state.values():
+            entry["checked"] = "2020-01-01T00:00:00Z"
+        from bookhub import db
+        db.kv_set(app.hub.con(), outsidecopy.KEY, __import__("json").dumps(state))
+        assert outsidecopy.run(app.hub) == 1
+    found = copies()["found"]
+    assert [book["release"]["title"] for book in found] == ["Elizabeth Gaskell - North and South (retail) (epub)"]
+    assert not grabbed  # found is only an offer
+
+    assert client.post("/api/me/outside/copies/save", json={"book_key": "nope"}).status_code == 404
+    assert client.post("/api/me/outside/copies/save", json={"book_key": added["book_key"]}).status_code == 200
+    assert grabbed == ["g2"] and copies() == {"found": [], "looking": []}
+    with app.app_context():
+        assert app.hub.con().execute("SELECT COUNT(*) FROM requests WHERE guid='g2'").fetchone()[0] == 1
+
+    # No thanks takes a book off the list without fetching anything
+    added = client.post("/api/me/outside", json={"title": "Cranford", "author": "Elizabeth Gaskell"}).get_json()
+    assert client.post("/api/me/outside/copies/dismiss", json={"book_key": added["book_key"]}).status_code == 200
+    assert copies()["looking"] == [] and grabbed == ["g2"]
