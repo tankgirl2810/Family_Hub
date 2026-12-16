@@ -1254,6 +1254,12 @@ def books(who):
         terms = search.clean(json.loads(request.args.get("terms") or "[]"))
     except ValueError:
         terms = []
+    try:
+        # the same search with "by" and "in" read as ordinary words: "Stolen by an Alien" is a title first,
+        # and only a book called Stolen by somebody called An Alien when no title or author has those words
+        plain = search.clean(json.loads(request.args.get("plain") or "[]"))
+    except ValueError:
+        plain = []
     nested = tabletop.descendants(family_hub.tag_parents())  # asking for "Pathfinder" means "Pathfinder 2e" too
     matches = search.matcher(terms, nested)
     tag_and_under = tabletop.under(nested, tag) if tag else set()
@@ -1268,7 +1274,7 @@ def books(who):
                 found["mine"] += got["mine"]
         return found
 
-    def keep(item):
+    def keep(item, matches=matches):
         # a gauntlet of cheap checks first; whatever survives faces the filter at the bottom
         if only_kinds and item["kind"] not in only_kinds:
             return False
@@ -1293,6 +1299,7 @@ def books(who):
             "shelf": item["on_shelf"],
             "outside": not item["in_library"] and item["status"] != "none",
             "kindle": item["kindle"],
+            "dnf": item["status"] == "dnf",
             "reading": item["status"] == "reading",
             "unread": item["status"] == "none",
             "read": item["status"] == "finished",
@@ -1300,7 +1307,9 @@ def books(who):
             "pdf": "PDF" in item["formats"] and "EPUB" not in item["formats"],
         }.get(shown, True)
 
-    items = [item for item in items if keep(item)]
+    as_words = search.matcher(plain, nested) if terms and plain else None
+    found_as_words = [item for item in items if keep(item, as_words)] if as_words else []
+    items = found_as_words or [item for item in items if keep(item)]
     if request.args.get("view") == "tabletop":  # every game book, hidden or not, as Game › Edition › Product line
         items = [item for item in items if tabletop.is_game_book(item)]
         return jsonify({"books": items, "total": len(items), "tree": tabletop.tree(items), "hidden": tabletop.hidden(family_hub, pid)})
@@ -1316,7 +1325,8 @@ def books(who):
                         "taste": {"ready": mine["ready"], "have": mine["have"], "need": mine["need"]}})
     if one_series or collection:  # one series or set, run by run, in reading order
         items.sort(key=lambda item: ((item.get("series") or "").lower(), item.get("series_index") or 0, item["title"].lower()))
-    return jsonify({"books": items, "total": len(items), "series_info": _series_cards(items, tags, ratings), "hidden": hidden_count})
+    return jsonify({"books": items, "total": len(items), "series_info": _series_cards(items, tags, ratings), "hidden": hidden_count,
+                    "plain_used": bool(found_as_words)})
 
 
 def _series_cards(items, tags, ratings):

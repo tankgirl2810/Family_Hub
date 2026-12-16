@@ -2669,7 +2669,8 @@ const SIGN_NEXT = { '+': '-', '-': 'or', or: '+' };
 const SIGN_TEXT = { '+': '+', '-': '−', or: '∨ or' };
 const SIGN_SAY = { '+': 'must match', '-': 'must not match', or: 'one of the "or" terms will do' };
 
-function parseSearch(text, fields) {
+// plain: "by" and "in" are read as the ordinary words they are in a title ("Stolen by an Alien").
+function parseSearch(text, fields, plain) {
   const tokens = [];
   // replace() used as a loop, not to replace anything: it walks every "quoted phrase" or bare word in order
   String(text || '').replace(/"([^"]*)"|(\S+)/g, (whole, quoted, word) => { tokens.push(quoted !== undefined ? { w: quoted, quoted: true } : { w: word }); return whole; });
@@ -2677,13 +2678,15 @@ function parseSearch(text, fields) {
   let mode = null, sign = null, words = [];
   const flush = (phrase) => {
     if (!words.length) return;
-    out.push({ fields: mode === 'by' ? ['author'] : mode === 'in' ? ['tag'] : fields.slice(), value: words.join(' '), source: null, sign: sign || '+', phrase: !!phrase });
+    // from: what was typed, and op: this term came from a "by" or "in". Together they let the search be run as plain words too.
+    out.push({ fields: mode === 'by' ? ['author'] : mode === 'in' ? ['tag'] : fields.slice(), value: words.join(' '), source: null, sign: sign || '+', phrase: !!phrase,
+      from: String(text || ''), op: !!mode });
     words = []; sign = null;
   };
   for (const token of tokens) {
     const low = token.w.toLowerCase();
     if (!token.quoted && token.w === 'OR') { flush(); if (out.length) out[out.length - 1].sign = 'or'; sign = 'or'; continue; }
-    if (!token.quoted && (low === 'by' || low === 'in')) { flush(); mode = low; continue; }
+    if (!plain && !token.quoted && (low === 'by' || low === 'in')) { flush(); mode = low; continue; }
     // "not" and +word / -word end a "by" or "in": "by Pratchett -horror" leaves out horror, not an author called Horror.
     if (!token.quoted && low === 'not') { flush(); mode = null; sign = '-'; continue; }
     if (!token.quoted && /^[+-]./.test(token.w)) { flush(); mode = null; sign = token.w[0] === '+' ? '+' : '-'; words.push(token.w.slice(1)); flush(); continue; }
@@ -2731,6 +2734,7 @@ function pageLibrary(section) {
       el('a', { href: '#/book/' + book.id, text: book.title }), book.author ? ' by ' + book.author + '.' : '.');
   }
   const orderRow = el('div', { class: 'tabs sm', role: 'radiogroup', 'aria-label': 'Order the books' });
+  const showRow = el('div', { class: 'tabs sm', role: 'radiogroup', 'aria-label': 'Which books to show' });
   const sectionRow = el('div', { class: 'tabs', role: 'group', 'aria-label': 'Part of the library' });
   const tabRow = el('div', { class: 'tabs sm', role: 'group', 'aria-label': 'Kind of book' });
   const modes = el('div', { class: 'toggles', role: 'group', 'aria-label': 'Where plain words are looked for' });
@@ -2765,11 +2769,32 @@ function pageLibrary(section) {
     const tab = tabOf();
     return view.section === 'graphic' ? [GRAPHIC] : tab !== 'all' && bookKinds().includes(tab) ? [tab] : bookKinds();
   };
+  // The same search with every "by" and "in" taken as a plain word, or null when none was typed.
+  const asWords = (list) => {
+    if (!list.some((term) => term.op)) return null;
+    const out = [], done = new Set();
+    for (const term of list) {
+      if (!term.from || !list.some((other) => other.op && other.from === term.from)) { out.push(term); continue; }
+      if (done.has(term.from)) continue;
+      done.add(term.from);
+      out.push(...parseSearch(term.from, view.fields, true).map((plain) => Object.assign(plain, { op: false })));
+    }
+    return out;
+  };
+  // A term changed by hand is no longer what was typed: it and the ones typed with it stay as they are.
+  const settle = (term) => { if (term.from) view.chips.filter((other) => other.from === term.from).forEach((other) => { other.op = false; other.from = ''; }); };
+  const showNow = () => (isGuest() ? 'all' : recall('show', 'all'));
   async function loadBooks() {
     const tab = tabOf();
     const kinds = kindsNow();
     const all = terms();
-    const data = await api('GET', '/api/books?' + qs({ kinds: kinds.join(','), terms: JSON.stringify(all.map(sent)), feed: 1 }));
+    const plain = asWords(all);
+    const data = await api('GET', '/api/books?' + qs(Object.assign({ kinds: kinds.join(','), terms: JSON.stringify(all.map(sent)), feed: 1, filter: showNow() },
+      plain ? { plain: JSON.stringify(plain.map(sent)) } : {})));
+    if (data.plain_used) {  // a title or author has those words: the terms on screen say what was looked for
+      view.chips = plain; ran = plain.map((picked) => Object.assign({}, picked));
+      drawChips(); reload();
+    }
     let shown = ordered(groupSeries(groupGameBooks(data.books)), recall('order', 'title'));
     gamesLink.hidden = view.section !== 'books' || !data.books.some((book) => book.kind === 'Tabletop' || book.game);
     if (view.section === 'graphic' && tab === 'series') shown = shown.filter((item) => item.volumes || item.chapter_series);
@@ -2816,15 +2841,15 @@ function pageLibrary(section) {
     const { dots, say: where } = termDots(term);
     const say = (term.fields.length === 1 && term.fields[0] === 'tag' ? 'tag' : where) + ' "' + term.value + '"';
     return el('span', { class: 'term' + (term.draft ? ' draft' : '') + (term.sign === '-' ? ' minus' : ''), role: 'listitem',
-      title: term.draft ? 'Press Enter to keep this term' : where + ': ' + term.value + ' (' + SIGN_SAY[term.sign] + ')' },
+      title: term.draft ? 'Press Enter to search' : where + ': ' + term.value + ' (' + SIGN_SAY[term.sign] + ')' },
       term.draft ? el('span', { class: 'sign', 'aria-hidden': 'true', text: SIGN_TEXT[term.sign] })
         : el('button', { class: 'sign', type: 'button', text: SIGN_TEXT[term.sign],
             'aria-label': say + ' ' + SIGN_SAY[term.sign] + '. Change it',
-            onclick: () => { term.sign = SIGN_NEXT[term.sign]; drawChips(); reload(); showSuggestions(); } }),
+            onclick: () => { settle(term); term.sign = SIGN_NEXT[term.sign]; drawChips(); reload(); showSuggestions(); } }),
       dots,
       el('span', { class: 'val', text: term.phrase ? '"' + term.value + '"' : term.value }),
-      term.draft ? el('span', { class: 'small dim', style: 'padding-right:8px', text: 'Enter to keep' })
-        : el('button', { class: 'x', type: 'button', text: '×', 'aria-label': 'Take away ' + say, onclick: () => { view.chips.splice(index, 1); drawChips(); reload(); showSuggestions(); } }));
+      term.draft ? el('span', { class: 'small dim', style: 'padding-right:8px', text: 'Enter to search' })
+        : el('button', { class: 'x', type: 'button', text: '×', 'aria-label': 'Take away ' + say, onclick: () => { settle(term); view.chips.splice(index, 1); drawChips(); reload(); showSuggestions(); } }));
   }
   function drawChips() {
     const drafts = parseSearch(view.draft, view.fields).map((term) => Object.assign(term, { draft: true }));
@@ -2842,14 +2867,6 @@ function pageLibrary(section) {
         if (same) { term.value = same.tag; term.sources = same.sources; }
       } catch (err) { /* stays a plain tag */ }
     }
-  }
-  async function keep() {
-    const add = parseSearch(view.draft, view.fields);
-    if (!add.length) return;
-    view.draft = ''; box.value = '';
-    await placeTags(add);
-    view.chips = view.chips.concat(add);
-    drawChips(); reload(); showSuggestions();
   }
   // The tags to pick from, always under the box: the most used ones, or those matching what is being typed.
   // A tag already in the search shows pressed; clicking it again takes it away.
@@ -2869,7 +2886,7 @@ function pageLibrary(section) {
     let data;
     try { data = await api('GET', '/api/tags?' + qs(Object.assign({ kinds: kindsNow().join(','), merged: 1 }, typing ? { q: last } : {}))); } catch (err) { fill(suggest); return; }
     const chosen = (tag) => view.chips.findIndex((picked) => picked.fields.length === 1 && picked.fields[0] === 'tag' && picked.value.toLowerCase() === tag.tag.toLowerCase());
-    tagsBox.hidden = !(tagsOpen || typing);
+    tagsBox.hidden = !tagsOpen;  // typing a title does not bring up a wall of tags: they come when Tags is pressed
     const list = data.tags.slice(0, typing || showAll ? 120 : TOP_TAGS);
     suggest.classList.toggle('all', typing || showAll);
     fill(suggest, ...(list.length ? nestTags(list).map((group) => nestBox(group, group.map((entry) => {
@@ -2894,10 +2911,10 @@ function pageLibrary(section) {
         onclick: () => { showAll = !showAll; showSuggestions(); } }) : null);
   }, 200);
 
-  const box = el('input', { type: 'search', placeholder: 'Try: cafe in science fiction · by Le Guin · dragon OR wyvern · -horror',
+  const box = el('input', { type: 'search', placeholder: 'A title or an author. Also: by Le Guin · cafe in science fiction · dragon OR wyvern · -horror',
     'aria-describedby': 'search-help',
     oninput: (event) => { view.draft = event.target.value; drawChips(); reload(); showSuggestions(); },
-    onkeydown: (event) => { if (event.key === 'Enter') { event.preventDefault(); keep(); } } });
+    onkeydown: (event) => { if (event.key === 'Enter') { event.preventDefault(); run(); } } });
 
   function draw() {
     fill(sectionRow, ...[['books', 'Books'], ['graphic', 'Graphic novels']].map(([key, label]) => el('button', { type: 'button',
@@ -2921,6 +2938,10 @@ function pageLibrary(section) {
     fill(orderRow, ...[['added', 'Last added'], ['title', 'Title A–Z'], ['author', 'Author A–Z']].map(([key, label]) => el('button', {
       type: 'button', role: 'radio', 'aria-checked': String(order === key), text: label,
       onclick: () => { remember('order', key); draw(); } })));
+    const show = showNow();
+    fill(showRow, ...[['all', 'Everything'], ['library', 'On the server'], ['outside', 'Read elsewhere'], ['kindle', 'Kindle'], ['dnf', 'Not finished']].map(([key, label]) => el('button', {
+      type: 'button', role: 'radio', 'aria-checked': String(show === key), text: label,
+      onclick: () => { remember('show', key); draw(); } })));
     fill(seriesBox, ...(view.section === 'graphic' ? [seriesShelf()] : []));
     seriesBox.hidden = !seriesBox.childElementCount;  // empty, it would still add a gap above the search
     drawChips();
@@ -2936,7 +2957,7 @@ function pageLibrary(section) {
     colourKey,
     el('details', { class: 'small dim' }, el('summary', { text: 'How to type a search' }),
       el('p', { id: 'search-help',
-          text: 'Build your search, then press Search. Enter keeps what you typed as terms. Pick tags, choosing first whether they must be there, must not, or any of them will do. When typing: "by" an author, "in" a tag, + must match, - or "not" must not, OR for either, quotes keep words together, * for any ending. Click a term\'s sign to switch it between +, − and "or".' })));
+          text: 'Type a title or an author and press Enter or Search. Words are looked for in titles and authors first. Pick tags, choosing first whether they must be there, must not, or any of them will do. When typing: "by" an author, "in" a tag, + must match, - or "not" must not, OR for either, quotes keep words together, * for any ending. Click a term\'s sign to switch it between +, − and "or".' })));
   const refineToggle = el('button', { class: 'btn sm', type: 'button', 'aria-expanded': String(!refine.hidden), 'aria-controls': 'lib-refine',
     text: refine.hidden ? 'Refine' : 'Hide refine', onclick: () => {
       refine.hidden = !refine.hidden; remember('refine', !refine.hidden);
@@ -2977,6 +2998,7 @@ function pageLibrary(section) {
     el('section', { class: 'panel cut stack lib-search', 'aria-label': 'Search the library' },
       el('div', { class: 'row end', style: 'flex-wrap:nowrap' }, field('Build your search', box, 'wide'), searchBtn),
       el('div', { class: 'lib-tools' }, el('div', { class: 'lib-opt' }, el('span', { class: 'lab', text: 'Sort' }), orderRow),
+        isGuest() ? null : el('div', { class: 'lib-opt' }, el('span', { class: 'lab', text: 'Show' }), showRow),
         el('div', { class: 'row gap8' }, tagsToggle, refineToggle)),
       refine, chipsRow, tagsBox, waiting),
     seriesBox, el('div', { class: 'row between lib-count' }, count, el('div', { class: 'row gap8' }, pickBtn, viewSwitch)), pickNote, grid, shelfView);

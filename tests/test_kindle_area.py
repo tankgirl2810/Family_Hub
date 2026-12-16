@@ -224,3 +224,30 @@ def test_a_csv_of_kindle_books_is_shown_first_and_brought_in_on_a_yes(app, clien
     refused = client.post("/api/me/outside/import", json={"text": "ASIN,start_timestamp\nB01,2025-01-01\n"})
     assert refused.status_code == 400 and "asin" in refused.get_json()["error"]
     assert client.post("/api/me/outside/import", json={"text": ["x"]}).status_code == 400
+
+
+def test_a_title_with_by_or_in_is_found_as_a_title_and_the_library_can_show_only_kindle_books(app, client):
+    import json
+    login(client, "You")
+    client.post("/api/me/outside", json={"title": "Stolen by an Alien [Kindle]", "author": "Amanda Milo"})
+    client.post("/api/me/outside", json={"title": "Desire in His Blood", "author": "Zoey Draven", "status": "dnf"})
+    term = lambda fields, value: {"fields": fields, "value": value, "sign": "+"}  # noqa: E731
+    words = ["title", "author", "series", "tag"]
+
+    def search(terms, plain=None):
+        query = {"terms": json.dumps(terms)}
+        if plain:
+            query["plain"] = json.dumps(plain)
+        got = client.get("/api/books", query_string=query).get_json()
+        return [book["title"] for book in got["books"]], got["plain_used"]
+    # as the page reads what was typed: "Stolen" by the author "an Alien", "Desire" with the tag "His Blood"
+    typed = [term(words, "Stolen"), term(["author"], "an Alien")]
+    assert search(typed) == ([], False)
+    assert search(typed, [term(words, "Stolen by an Alien")]) == (["Stolen by an Alien"], True)
+    assert search([term(words, "Desire"), term(["tag"], "His Blood")], [term(words, "Desire in His Blood")]) == (["Desire in His Blood"], True)
+    # "by" meant as an author still works: no title or author has all of "dracula by stoker"
+    assert search([term(words, "dracula"), term(["author"], "stoker")], [term(words, "dracula by stoker")]) == (["Dracula"], False)
+
+    titles = lambda show: {book["title"] for book in client.get("/api/books?filter=" + show).get_json()["books"]}  # noqa: E731
+    assert titles("kindle") == {"Stolen by an Alien"} and titles("dnf") == {"Desire in His Blood"}
+    assert {"Stolen by an Alien", "Desire in His Blood"} <= titles("outside") and "Dracula" not in titles("outside")
