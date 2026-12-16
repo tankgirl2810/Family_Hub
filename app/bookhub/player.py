@@ -45,6 +45,18 @@ VIDEO = ("h264", "hevc", "av1", "vp9", "vp8")
 AUDIO = ("aac", "mp3", "opus", "flac", "vorbis", "ac3", "eac3")
 CONTAINERS = ("mp4", "webm")
 TEXT_SUBTITLES = {"srt", "subrip", "ass", "ssa", "vtt", "webvtt", "mov_text", "text"}
+# Files do not always flag these, so the name the subtitles were given counts too.
+FORCED_NAME = re.compile(r"forced|signs?\b|songs?\b", re.I)
+HARD_OF_HEARING_NAME = re.compile(r"\bsdh\b|\bcc\b|hearing|\bhi\b", re.I)
+
+
+def _forced(stream):
+    """Subtitles for only the odd line (a sign, a song, a foreign phrase): nearly empty next to the full ones."""
+    return bool(stream.get("IsForced") or FORCED_NAME.search(str(stream.get("Title") or "")))
+
+
+def _hard_of_hearing(stream):
+    return bool(stream.get("IsHearingImpaired") or HARD_OF_HEARING_NAME.search(str(stream.get("Title") or "")))
 TICKS = 10_000_000       # Jellyfin counts time in ten-millionths of a second
 FINISHED = 0.92          # past this much of the running time, it has been watched
 WORTH_RESUMING = 60      # seconds: less than this in, start from the beginning
@@ -246,6 +258,8 @@ class Player:
             "resume": self.resume(item_id, user, length),
             "subtitles": [{"index": stream.get("Index"), "label": stream.get("DisplayTitle") or stream.get("Language") or "Subtitles",
                            "lang": stream.get("Language") or "",
+                           # which of several in one language to turn on by itself: the whole film's words, not just its signs
+                           "forced": _forced(stream), "hi": _hard_of_hearing(stream), "main": bool(stream.get("IsDefault")),
                            "url": "/api/media/play/%s/subs/%s/%d.vtt" % (item_id, source_id, stream["Index"])}
                           for stream in streams if stream.get("Type") == "Subtitle" and isinstance(stream.get("Index"), int)
                           and (stream.get("IsTextSubtitleStream") or str(stream.get("Codec") or "").lower() in TEXT_SUBTITLES)],
