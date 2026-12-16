@@ -341,3 +341,59 @@ def test_a_later_arrival_a_rule_sorts_waits_to_be_written(app, client):
     group = next(group for group in data["ready"] if group["rule"] == rule_id)
     assert [item["book_id"] for item in group["items"]] == [book]
     assert hub.manager.calls == []  # nothing is written until "Write to the library" is pressed
+
+
+def test_an_author_that_is_a_piece_of_the_file_name_or_the_publisher_misspelt_is_put_right(app, client):
+    hub = app.hub
+    split = _game_book(app, "S08-11 - Forged in Flame Part 2", "Cleansed & Fire",
+                       "Pathfinder/1st Edition/Society/Season 08/S08-11 - Forged in Flame Part 2 - Cleansed with Fire.pdf", 410)
+    coded = _game_book(app, "PF 2E", "Bestiary 3 {PZO2107}", "Pathfinder/2nd Edition/Core/PF 2E - Bestiary 3 {PZO2107}.pdf", 420)
+    own = _game_book(app, "J1: Entombed with the Pharaohs", "Paizo Publishing",
+                     "Pathfinder/1st Edition/GameMastery/J1 - Entombed with the Pharoahs.pdf", 430)
+    with app.app_context():
+        hub.resort_books(read_pages=False)
+    login(client, "You")
+    item = _queue(client, split)
+    assert item["suggest"]["title"] == "Forged in Flame Part 2 - Cleansed with Fire" and item["suggest"]["authors"] == ["Paizo"]
+    assert (item["suggest"]["series"], item["suggest"]["series_index"]) == ("Pathfinder Society Season 8", 11)
+    item = _queue(client, coded)
+    assert item["suggest"]["title"] == "Bestiary 3" and item["suggest"]["authors"] == ["Paizo"]
+    # the file's own title, by a real author, is kept over its file name; the publisher gets its one spelling
+    item = _queue(client, own)
+    assert item["suggest"]["title"] == "J1: Entombed with the Pharaohs" and item["suggest"]["authors"] == ["Paizo"]
+    assert "title" not in {change["field"] for change in item["changes"]}
+    assert review.same_company("Paizo Publishing (Pathfinder Society)", "Paizo") and not review.same_company("Paizo Fan", "Paizo")
+
+
+def test_every_clear_suggestion_is_written_with_one_press_and_the_doubtful_ones_wait(app, client):
+    hub = app.hub
+    first = _game_book(app, "PZO30104", "Castles Multi-Pack", "Pathfinder/Extra/Flip Mats/PZO30104 - Castles Multi-Pack.pdf", 440)
+    second = _game_book(app, "S04-23 Rivalry's End", "Unknown", "Pathfinder/1st Edition/Society/Season 04/S04-23 Rivalry's End.pdf", 450)
+    # clues that disagree, and a title someone gave that the file name would replace: both need a person
+    doubtful = _game_book(app, "PF 2E - Old Map", "Unknown", "Pathfinder/1st Edition/Extra/PF 2E - Old Map.pdf", 460)
+    named = _game_book(app, "Hunter: The Reckoning - Core Rulebook", "Corebook", "World Of Darkness V5/Hunter The Reckoning 5ed/H5 - Corebook.pdf", 470)
+    with app.app_context():
+        hub.resort_books(read_pages=False)
+    _ready(app, client)
+    assert _queue(client, doubtful)["why"] and _queue(client, named)["suggest"]["title"] != "Hunter: The Reckoning - Core Rulebook"
+    data = client.get("/api/admin/review?tab=tabletop&limit=2000").get_json()
+    clear = [entry["book_id"] for entry in data["items"] if review.clear(entry)]
+    assert first in clear and second in clear and doubtful not in clear and named not in clear
+    assert data["clear"] == len(clear)
+    assert client.post("/api/admin/review/clear", json={"tab": "nowhere"}).status_code == 400
+    assert client.post("/api/admin/review/clear", json={"tab": "tabletop"}).status_code == 200
+    job = _finish(client)
+    assert job["problems"] == [] and job["confirmed"] == len(clear)
+    assert len(list((Path(hub.config.data_dir) / "library-backups").glob("metadata-*.db"))) == 1  # one copy for the lot
+    fixed = hub.library.get(first)
+    assert (fixed["title"], fixed["author"], fixed["publisher"]) == ("Castles Multi-Pack", "Paizo", "Paizo")
+    fixed = hub.library.get(second)
+    assert (fixed["title"], fixed["own_series"], fixed["series_index"]) == ("Rivalry's End", "Pathfinder Society Season 4", 23.0)
+    assert {"Pathfinder", "Pathfinder 1e", "Adventure"} <= set(fixed["raw_tags"])
+    with app.app_context():
+        assert hub.learned_rules() == []  # nobody looked at these folders, so no rule is learned from them
+    assert hub.library.get(named)["title"] == "Hunter: The Reckoning - Core Rulebook"
+    left = [entry["book_id"] for entry in client.get("/api/admin/review?tab=tabletop&limit=2000").get_json()["items"]]
+    assert doubtful in left and named in left and first not in left and second not in left
+    login(client, "Nan")
+    assert client.post("/api/admin/review/clear", json={"tab": "tabletop"}).status_code == 403

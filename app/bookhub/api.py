@@ -3238,6 +3238,22 @@ def admin_review_write_ready(who, rule_id):
     return jsonify({"ok": True, "job": family_hub.review.job})
 
 
+@bp.post("/admin/review/clear")
+@admin_only
+def admin_review_write_clear(who):
+    """{"tab": ...}: write every clear suggestion in one tab to the library, in the background, after one backup."""
+    family_hub = hub()
+    tab = (request.get_json(silent=True) or {}).get("tab")
+    if tab not in [media for media, _ in review.MEDIA]:
+        return fail("Say which tab.")
+    try:
+        if not family_hub.review.start_clear(current_app._get_current_object(), tab, who["id"]):
+            return fail("A batch or a re-sort is already running. Wait for it to finish.", 409)
+    except review.ReviewError as exc:
+        return fail(str(exc))
+    return jsonify({"ok": True, "job": family_hub.review.job})
+
+
 @bp.get("/admin/review/job")
 @admin_only
 def admin_review_job(who):

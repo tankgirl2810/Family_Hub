@@ -236,3 +236,26 @@ def test_wayfinder_is_a_pathfinder_fanzine_with_issue_numbers():
     assert v["conflicts"] == [] and v["unsure"] == []  # the pages mentioning D&D is no disagreement
     assert sort("Wayfinder 18", formats=["PDF"])["game"] == "Pathfinder"
     assert sort("Wayfinder", "A Novelist", formats=["EPUB"], catalogue_tags=["Fiction"])["game"] == ""
+
+
+def test_file_names_are_read_the_way_they_are_really_written():
+    name = lambda text: kinds.series_from_name(kinds.clean_title(text), "Pathfinder")  # noqa: E731
+    # the dash after a scenario's number is not part of its title
+    assert name("PF2 S01-13 - Devil at the Crossroads") == ("Pathfinder Society Season 1", 13, "Devil at the Crossroads")
+    assert name("PF S10-00 - The Hao Jin Cataclysm") == ("Pathfinder Society Season 10", 0, "The Hao Jin Cataclysm")
+    assert name("S06_22 - Out of Anarchy".replace("_", " ")) == ("Pathfinder Society Season 6", 22, "Out of Anarchy")
+    assert name("S04-23 Rivalry's End") == ("Pathfinder Society Season 4", 23, "Rivalry's End")
+    # a module code or a number inside a word is not a series and its number
+    assert name("TC1 - Into the Haunted Forest") is None and name("Thornkeep Dungeons 2-Pack") is None
+    assert name("Age of Ashes 5 - Against the Scarlet Triad") == ("Age of Ashes", 5, "Against the Scarlet Triad")
+    # product codes, order numbers and doubled file endings come off whole
+    assert kinds.clean_title("PZO9000-28 Abomination Vaults AP - Player's Guide [OEF][2021]") == "Abomination Vaults AP - Player's Guide"
+    assert kinds.clean_title("PZO2208-Advanced GM Screen") == "Advanced GM Screen"
+    assert kinds.clean_title("BlackGeode-(ZF-0900-97476-1-002)-0") == "BlackGeode"
+    assert kinds.clean_title("The Silent Grave.pdf .pdf") == "The Silent Grave"
+    # a season's folder with its name on it, a product code on a folder, and one spelling for one series
+    quest = kinds.sort_book("PF2 Quest 11", origin="Pathfinder/2nd Edition/Society/Season 1 - Year of the Open Road/PF2 Quest #11 A Parchment Tree.pdf", formats=["PDF"])
+    assert quest["series"] == "Pathfinder Society Season 1"
+    guide = kinds.sort_book("PZO9000-6E.pdf", origin="Pathfinder/1st Edition/Adventure Paths/PF031-036 - KingMaker/Kingmaker - Player's Guide.pdf", formats=["PDF"])
+    assert guide["series"] == "Kingmaker"
+    assert kinds._folder_series(["Modules", "One Shot - Sundered Waves {PZO1001}"]) == "One Shot - Sundered Waves"

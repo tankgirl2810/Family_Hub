@@ -39,10 +39,12 @@ CREDITS_RE = re.compile(r"\b(?:authors?|written by|writers?|writing|lead designe
                         r"(?=\b(?:development|developers?|developed|editing|editors?|edited|art|artists?|cover|illustrat\w*|"
                         r"layout|graphic|publisher|creative|additional|playtest\w*|special thanks|cartograph\w*)\b|$)", re.I | re.S)
 # "Authors" the files carry that are nobody: "Cleaned by VH", "Copyright 2010 Paizo Publishing, LLC", "JPGs"
-JUNK_AUTHOR = re.compile(r"copyright|cleaned by|scanned|\bscan\b|ripped|^unknown$|^[\d\s]+$|^(jpe?gs?|pdfs?|cbz|maps?|"
-                         r"interactive maps?)$|^\S+\.\S+$", re.I)
+# and bits of a file name: "Bestiary 3 {PZO2107}", "Trouble in Otari [Fixed]", "Pawn Collection (2)"
+JUNK_AUTHOR = re.compile(r"copyright|©|cleaned by|scanned|\bscan\b|ripped|^unknown$|^[\d\s]+$|^(jpe?gs?|pdfs?|cbz|maps?|"
+                         r"interactive maps?)$|^\S+\.\S+$|[\[\]{}]|\(\d+\)\s*$|^\d+\s*[-–]", re.I)
 # An author that is a company: kept as the author, but never glued onto the title
 COMPANY = re.compile(r"\b(publishing|games|studios?|llc|inc|ltd|press|paizo|wizards of the coast|white wolf|chaosium)\b", re.I)
+WORD_FILE = re.compile(r"^microsoft (word|powerpoint) - ", re.I)  # "Microsoft Word - DDEX11 Defiance in Phlan.docx"
 NAME_RE = re.compile(r"^[A-Z][\w'.-]+(?: [A-Z][\w'.-]*){1,3}$")
 EDITABLE = ["title", "authors", "series", "series_index", "publisher", "tags", "game", "edition", "kind", "role", "language"]
 
@@ -184,7 +186,7 @@ def junk_author(author):
             or bool(JUNK_AUTHOR.search(author)))
 
 
-def _real_author(book, verdict):
+def _real_author(book, verdict, origin=""):
     """The entry's author when it is a person (or the publisher), or ""."""
     author = book["author"]
     if junk_author(author):
@@ -192,7 +194,45 @@ def _real_author(book, verdict):
     # "PF 2E" by "Core Rulebook": the library split the file name, so the "author" is part of the title
     if verdict.get("title") and author.lower() in verdict["title"].lower():
         return ""
+    # it splits on "with" and "and" too: "Forged in Flame - Cleansed with Fire" is by "Cleansed" and "Fire"
+    _, file_name, _ = kinds.split_origin(origin)
+    name = " %s " % re.sub(r"\W+", " ", " ".join([verdict.get("title") or "", file_name])).lower()
+    pieces = [re.sub(r"\W+", " ", kinds.clean_title(piece)).strip().lower() for piece in author.split("&")]
+    if name.strip() and all(not piece or " %s " % piece in name for piece in pieces):
+        return ""
     return author
+
+
+def same_company(name, company):
+    """True when a name is the company under another spelling: "Paizo Publishing (Pathfinder Society)" is Paizo."""
+    if not name or not company or not re.search(r"(?<!\w)%s(?!\w)" % re.escape(company), name, re.I):
+        return False
+    rest = re.sub(re.escape(company), " ", name, flags=re.I)  # what else the name says must be a company's words
+    return not re.search(r"\w", rest) or bool(COMPANY.search(rest))
+
+
+def _words(text):
+    return set(re.findall(r"[a-z0-9]+", (text or "").lower()))
+
+
+def clear(entry):
+    """True when a waiting book's suggestion needs nobody's eye, so it can be written with every other like it
+    in one go: nothing disagrees, nothing is a guess, and a new title only tidies the file name the library
+    took (or the title it has). A title a person or the file itself gave is never swapped for a file name unseen."""
+    if entry["ready"] or not entry["changes"] or entry["why"] or entry["new_game"] or entry["media"] == UNSORTED:
+        return False
+    if entry["shares"] > 1 and not entry.get("told_apart"):
+        return False  # entries under one name whose files could not be told apart: which is which is a person's call
+    suggest, now = entry["suggest"], entry["now"]
+    if not suggest["title"] or not suggest["authors"] or bookfix.FILE_LIKE.search(suggest["title"]) or "://" in suggest["title"]:
+        return False
+    if suggest["title"].strip().lower() == now["title"].strip().lower() or _words(suggest["title"]) <= _words(now["title"]):
+        return True
+    _, file_name, archive = kinds.split_origin(entry["origin"])
+    if file_name:
+        return bool(bookfix.FILE_LIKE.search(now["title"]) or WORD_FILE.search(now["title"]) or _words(now["title"]) <= _words(file_name))
+    # out of an archive only the entry's own name is known, split by the library into a title and an "author"
+    return bool(archive) and _words(suggest["title"]) <= _words(now["title"]) | _words(" ".join(now["authors"]))
 
 
 def game_entries(con):
@@ -263,13 +303,19 @@ class Review:
                 continue
         return found
 
-    def suggestion(self, book, verdict, lines, languages=(), entries=None):
+    def suggestion(self, book, verdict, lines, languages=(), entries=None, origin=""):
         """What the review form starts with for one entry, from its verdict."""
         tabletop = verdict["kind"] == kinds.TABLETOP
         if entries is None:
             entries = game_entries(self.hub.con())
-        publisher = book["publisher"] or (publisher_of(verdict["game"], lines, entries) if tabletop and verdict["game"] else "")
-        author = _real_author(book, verdict) if tabletop else book["author"]
+        company = publisher_of(verdict["game"], lines, entries) if tabletop and verdict["game"] else ""
+        publisher = book["publisher"] or company
+        author = _real_author(book, verdict, origin) if tabletop else book["author"]
+        # one spelling of the publisher, so its books sit together: "Paizo Publishing", "Paizo Publishing, LLC" are Paizo
+        if same_company(publisher, company):
+            publisher = company
+        if same_company(author, company):
+            author = company
         authors = [name.strip() for name in author.split("&") if name.strip()] if author else ([publisher] if publisher else book["authors"])
         if verdict.get("marked_authors"):
             authors = list(verdict["marked_authors"])  # read from where a person marked the author on books like it
@@ -277,7 +323,15 @@ class Review:
         extra = [tag for tag in tags if tag not in (verdict["game"], verdict["edition"])]
         language = verdict.get("language") or ""
         title = verdict["title"] or book["title"]
-        if verdict["title"] and (junk_author(book["author"]) or COMPANY.search(book["author"])):
+        _, file_name, _ = kinds.split_origin(origin)
+        if tabletop and author and file_name and not bookfix.FILE_LIKE.search(book["title"]) and not WORD_FILE.search(book["title"]):
+            # a real author means the file carried its own details, and its own title beats its file name:
+            # "J1: Entombed with the Pharaohs" over "J1 - Entombed with the Pharoahs". A title that only repeats
+            # the series ("Kingmaker, part 6: Sound of a Thousand Screams") still gives way to the part's own.
+            own = kinds.clean_title(book["title"]) or book["title"]
+            if not (verdict["series"] and verdict["title"] and own.lower().endswith(verdict["title"].lower())):
+                title = own
+        if verdict["title"] and not file_name and (junk_author(book["author"]) or COMPANY.search(book["author"])):
             # with no file name to go on the sorter joins title and "author": "ClanBook Baali" by "Moose" is not
             # "ClanBook Baali Moose"
             tail = kinds.clean_title(book["author"])
@@ -335,7 +389,7 @@ class Review:
             if not setting and not force:
                 return None  # only a "not right": the book is to be left as it is
             ready = setting[-1] if setting else None  # the rules are applied widest first, so the last is the closest fit
-        suggest = self.suggestion(book, verdict, lines, languages, entries)
+        suggest = self.suggestion(book, verdict, lines, languages, entries, origin)
         # a catalogue's likely answer for a book whose title is a file name (identify.py), when it is not a game book
         doubt = (doubts if doubts is not None else self.hub.identify.doubts()).get(book["id"])
         if doubt and verdict["kind"] != kinds.TABLETOP:
@@ -414,6 +468,15 @@ class Review:
                                   rules=learned, kind_now=kind_of.get(key), doubts=doubts, ais=ais)
                 if entry:
                     found.append(entry)
+        # entries sharing one name are told apart when each one's own file gave it a title none of the others got
+        titles = {}
+        for entry in found:
+            if entry["shares"] > 1:
+                titles.setdefault(entry["key"], []).append(entry["suggest"]["title"].strip().lower())
+        for entry in found:
+            mine = titles.get(entry["key"]) or []
+            entry["told_apart"] = (entry["shares"] > 1 and len(mine) == entry["shares"] and mine.count(entry["suggest"]["title"].strip().lower()) == 1
+                                   and entry["suggest"]["title"].strip().lower() != entry["now"]["title"].strip().lower())
         sizes = {}
         for entry in found:
             if not entry["ready"]:  # books a rule sorted are written as the rule's batch, not with these
@@ -461,7 +524,9 @@ class Review:
                 "ready": ready, "items": waiting[:limit], "more": max(0, len(waiting) - limit),
                 "job": self.job, "roles": kinds.ROLES, "kinds": kinds.KINDS,
                 "languages": [{"code": code, "name": name} for code, name in sorted(LANGUAGES.items(), key=lambda pair: pair[1])],
-                "merges": len(self.merge_suggestions())}
+                "merges": len(self.merge_suggestions()),
+                # what one press of "Write every clear suggestion" would write in this tab
+                "clear": sum(1 for entry in waiting if clear(entry)) + sum(group["count"] for group in ready)}
 
     def find_credits(self, book_id):
         """The writers named on a PDF's first pages, for the author box. Slow-ish, so only when asked."""
@@ -594,16 +659,20 @@ class Review:
                 verdict, origin = own, own_origin
         return book, verdict, origin, self._languages().get(book["id"], [])
 
-    def _carry_out(self, plans, profile_id, progress=None):
-        """Write each (book_id, fields) to the library, then settle Family Hub's records. One library backup for
-        the lot. Returns (fixed books, problems)."""
-        blocked = self.ready()
-        if blocked:
-            raise ReviewError(blocked)
+    def _backup(self):
         try:
             self.hub.duplicates.backup()
         except (OSError, sqlite3.Error) as exc:
             raise ReviewError("The library's database could not be copied first, so nothing was changed: %s" % exc)
+
+    def _carry_out(self, plans, profile_id, progress=None, backup=True):
+        """Write each (book_id, fields) to the library, then settle Family Hub's records. One library backup for
+        the lot (the caller's own, when backup is False). Returns (fixed books, problems)."""
+        blocked = self.ready()
+        if blocked:
+            raise ReviewError(blocked)
+        if backup:
+            self._backup()
         written, problems, refused = [], [], 0
         for book_id, fields in plans:
             try:
@@ -624,16 +693,18 @@ class Review:
         self.hub.library.refresh(force=True)
         return written, problems
 
-    def confirm(self, book_id, fields, profile_id=None, new_game=None, plans=None, progress=None, rule_id=None):
+    def confirm(self, book_id, fields, profile_id=None, new_game=None, plans=None, progress=None, rule_id=None,
+                teach=True, backup=True):
         """Confirm one book's details (or, with plans, a batch of [(book_id, fields)] that share the first one's
         rule). Writes to the library, moves Family Hub's records, saves the learned rule and sorts the books it
-        covers. With rule_id the books are ones that rule already sorted, so no new rule is learned.
+        covers. With rule_id the books are ones that rule already sorted, so no new rule is learned; nor is one
+        with teach=False (the clear suggestions written all at once: nobody looked at their folders).
         Returns {"done": [...], "problems": [...], "rule": id}."""
         fields = self.clean_fields(fields)
         plans = plans or [(book_id, fields)]
-        written, problems = self._carry_out(plans, profile_id, progress)
+        written, problems = self._carry_out(plans, profile_id, progress, backup)
         done = []
-        learned = rule_id is None
+        learned = rule_id is None and teach
         if written and learned:
             first, _, _, origin = written[0]
             if new_game and new_game.get("game"):
@@ -712,6 +783,60 @@ class Review:
             raise ReviewError("Nothing from that rule is waiting to be written. Reload the page.")
         return self._start(app, plans, plans[0][0], plans[0][1], profile_id, rule_id=rule_id)
 
+    def clear_groups(self, media):
+        """[(rule id or None, [(book_id, fields)])]: what "Write every clear suggestion" writes in one tab. The
+        books learned rules sorted, a group for each rule, then every waiting book whose suggestion is clear()."""
+        mine = [entry for entry in self.items() if entry["media"] == media]
+        groups = {}
+        for entry in mine:
+            if entry["ready"] or clear(entry):
+                try:
+                    groups.setdefault(entry["ready"], []).append((entry["book_id"], self.clean_fields(entry["suggest"])))
+                except ReviewError:
+                    continue  # one with no title to go on waits for a person
+        return sorted(groups.items(), key=lambda pair: pair[0] is None)
+
+    def start_clear(self, app, media, profile_id):
+        """Write every clear suggestion of one tab to the library in the background, after one backup. Each book
+        gets its own suggestion, exactly as the page lists it; anything in doubt stays for a person. False when
+        something else is running."""
+        if self.ready():
+            raise ReviewError(self.ready())
+        groups = self.clear_groups(media)
+        if not groups:
+            raise ReviewError("Nothing here is clear enough to write without a look. Reload the page.")
+        if not self._lock.acquire(blocking=False):
+            return False
+        self.job = {"running": True, "what": "batch", "done": 0, "total": sum(len(plans) for _, plans in groups),
+                    "problems": [], "finished": None, "confirmed": 0}
+
+        def step():
+            self.job["done"] += 1
+
+        def work():
+            try:
+                with app.app_context():
+                    try:
+                        self._backup()
+                        for rule_id, plans in groups:
+                            result = self.confirm(plans[0][0], plans[0][1], profile_id, plans=plans, progress=step,
+                                                  rule_id=rule_id, teach=False, backup=False)
+                            self.job["problems"] += result["problems"]
+                            self.job["confirmed"] += len(result["done"])
+                            if any(line.startswith("Stopped after") for line in result["problems"]):
+                                break
+                    except ReviewError as exc:
+                        self.job["problems"].append(str(exc))
+            except Exception as exc:  # the page must never show a batch running for ever
+                self.job["problems"].append("The batch stopped: %s" % exc)
+            finally:
+                self.job["running"] = False
+                self.job["finished"] = db.now()
+                self._lock.release()
+
+        threading.Thread(target=work, name="bookhub-review", daemon=True).start()
+        return True
+
     def _start(self, app, plans, template_id, fields, profile_id, new_game=None, rule_id=None):
         if self.ready():
             raise ReviewError(self.ready())
@@ -745,7 +870,7 @@ class Review:
         """Say the suggestion for one book is wrong. The library is not touched; a rule remembers what not to
         suggest for this file again, and the book leaves the queue."""
         book, verdict, origin, languages = self._plan(book_id)
-        suggest = self.suggestion(book, verdict, self.hub.game_lines(), languages)
+        suggest = self.suggestion(book, verdict, self.hub.game_lines(), languages, origin=origin)
         rejects = {}
         for change in self._changes(book, suggest, languages):
             if change["field"] in ("title", "series"):

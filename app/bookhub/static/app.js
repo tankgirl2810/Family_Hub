@@ -5530,9 +5530,27 @@ function reviewPanel(only) {
       el('details', {}, el('summary', { class: 'small', text: 'See the books and what changes' }), books));
   }
 
+  // Every suggestion in this tab that nothing is in doubt about, written with one press.
+  function clearCard() {
+    if (!data.clear || data.clear < 2) return null;
+    const write = async (event) => {
+      const button = event.currentTarget;
+      if (!(await ask('Write ' + plural(data.clear, 'book') + ' to the library? Each gets its own suggested title, author, series, publisher and tags, as listed on this page. '
+        + 'Books with anything in doubt stay here for you. The library database is copied first.', { yes: 'Write ' + data.clear.toLocaleString() + ' books' }))) return;
+      button.disabled = true;
+      api('POST', '/api/admin/review/clear', { tab: reviewTab }).then((answer) => { data.job = answer.job; watch(); }).catch((err) => { button.disabled = false; oops(err); });
+    };
+    return el('div', { class: 'rv stack rv-ready' },
+      el('div', { class: 'row between gap8' },
+        el('div', { class: 'stack', style: 'gap:2px;min-width:0;flex:1 1 320px' }, el('strong', { text: plural(data.clear, 'book') + ' with a clear suggestion' }),
+          el('span', { class: 'small dim', text: 'The folder and the name agree and nothing is a guess. Books where clues disagree, a title would be replaced unseen, '
+            + 'or nothing is known stay below for you.' })),
+        el('button', { class: 'btn sm pri', type: 'button', disabled: Boolean(data.blocked) || data.job.running, text: 'Write all ' + data.clear.toLocaleString() + ' to the library', onclick: write })));
+  }
+
   function drawList() {
     const items = data.items.filter((item) => !reviewSkipped.has(item.book_id));
-    fill(readyArea, data.ready.map(readyCard));
+    fill(readyArea, clearCard(), data.ready.map(readyCard));
     // Unsorted books have no suggestion worth reading first: the top one opens straight in the editor, and
     // saving or skipping it opens the next
     fill(list, items.map((item, i) => itemCard(item, only || (reviewTab === 'unsorted' && i === 0))));
