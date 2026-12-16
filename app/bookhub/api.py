@@ -307,6 +307,8 @@ def state():
         "media": {"films": family_hub.media.configured("film"), "shows": family_hub.media.configured("show"),
                   "jellyfin": bool(family_hub.config.jellyfin_url and family_hub.config.jellyfin_api_key),
                   "tv_ideas": bool(family_hub.config.tmdb_key),  # TV suggestions need a TMDB key
+                  # so does searching by director or actor
+                  "people_search": bool(family_hub.config.tmdb_key) and family_hub.config.tag_lookups != "off",
                   # members only see Downloads once there is a download client to show
                   "downloads": bool(family_hub.config.qbit_url)},
     })
@@ -3225,6 +3227,16 @@ def media_tracking(who):
 @media_requests_only
 def media_search(who):
     kind, query = _kind(request.args.get("kind")), (request.args.get("q") or "").strip()
+    # The advanced options: who directed it and who is in it, several names with commas between. With any name the
+    # title is optional and narrows the list. match=any: one of the names is enough, not all of them.
+    directors, actors = ([name.strip()[:80] for name in (request.args.get(field) or "").split(",") if name.strip()] for field in ("director", "actor"))
+    if directors or actors:
+        if not kind or any(len(name) < 2 for name in directors + actors):
+            return fail("Type at least two letters of each name.")
+        if len(directors) + len(actors) > media.PEOPLE_NAMES:
+            return fail("That is a lot of names. Search for %d at most." % media.PEOPLE_NAMES)
+        any_of = request.args.get("match") == "any"
+        return media_call(lambda: jsonify(hub().media.people_lookup(kind, query, directors, actors, any_of)))
     if not kind or len(query) < 2:
         return fail("Type at least two letters.")
     return media_call(lambda: jsonify({"results": hub().media.lookup(kind, query)}))

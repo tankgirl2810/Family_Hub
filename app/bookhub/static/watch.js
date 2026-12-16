@@ -331,30 +331,34 @@ const Watch = (() => {
     if (!kinds.length) { setMain(topBar(), back('#/watch', 'Back to Watch'), notSetUp('Films and TV are not set up yet', 'Asking for films and TV needs Radarr and Sonarr connected.')); return; }
     let kind = kinds[0][0], run = 0;
     const box = el('input', { type: 'search', placeholder: 'Such as Paddington or Bluey' });
+    const more = peopleOptions();  // Advanced options: who directed it, who is in it
     const chips = el('div', { class: 'row gap6', role: 'group', 'aria-label': 'Look for' });
     const drawChips = () => fill(chips, kinds.map(([key, label]) => el('button', { class: 'chip', type: 'button', 'aria-pressed': String(kind === key), text: label,
-      onclick: () => { kind = key; drawChips(); if (box.value.trim().length >= 2) search(); } })));
+      onclick: () => { kind = key; drawChips(); if (!more.notYet(box)) search(); } })));
     async function search() {
-      const words = box.value.trim();
-      if (words.length < 2) { fill(results, el('p', { class: 'small dim', role: 'status', text: 'Type at least two letters.' })); box.focus(); return; }
-      const mine = ++run, wanted = kind;
-      const stop = searchProgress(results, words, { sites: false, what: 'Looking up titles' });
+      const words = box.value.trim(), by = more.names(), wrong = more.notYet(box);
+      if (wrong) { fill(results, el('p', { class: 'small dim', role: 'status', text: wrong })); more.focusWrong(box); return; }
+      const mine = ++run, wanted = kind, people = !!(by.director || by.actor);
+      const stop = searchProgress(results, words, { sites: false, what: people ? 'Looking up what they made' : 'Looking up titles' });
       try {
-        const data = await api('GET', '/api/media/search?' + qs({ kind: wanted, q: words })).finally(stop);
+        const data = await api('GET', '/api/media/search?' + qs({ kind: wanted, q: words, director: by.director, actor: by.actor, match: by.match })).finally(stop);
         if (mine !== run) return;
-        fill(results, data.results.length ? el('div', { class: 'shelf' }, data.results.map((result) => posterCard(Object.assign({ kind: wanted }, result, { id: null }),
+        const { who, none } = peopleWords(data, wanted, words, by.match === 'any');
+        fill(results, data.results.length ? [who,
+          el('div', { class: 'shelf' }, data.results.map((result) => posterCard(Object.assign({ kind: wanted }, result, { id: null }),
           el('div', { class: 'stack gap6' }, result.overview ? el('div', { class: 'small dim', text: result.overview.length > 120 ? result.overview.slice(0, 120) + '…' : result.overview }) : null,
             result.in_library ? (result.arr_id ? el('a', { class: 'btn sm', href: '#/watch/' + wanted + '/' + result.arr_id, text: 'Already here: open it' })
-              : el('div', { class: 'small ok', text: 'Already on the list' })) : requestControls(wanted, result)))))
-          : el('p', { class: 'small dim', role: 'status', text: 'Nothing found. Try fewer words.' }));
+              : el('div', { class: 'small ok', text: 'Already on the list' })) : requestControls(wanted, result)))))]
+          : el('p', { class: 'small dim', role: 'status', text: none }));
       } catch (err) { if (!(err instanceof Stale) && mine === run) fill(results, el('p', { class: 'bad', role: 'status', text: err.message })); }
     }
     drawChips();
     setMain(topBar(), back('#/watch', 'Back to Watch'),
       el('section', { class: 'panel cut' }, head('Search for a film or show', el('span', { class: 'small dim', text: 'Asked for here, downloaded to the server' })),
         chips,
-        el('form', { class: 'row end', role: 'search', onsubmit: (event) => { event.preventDefault(); search(); } },
-          field('Title', box, 'grow'), el('button', { class: 'btn pri', type: 'submit', text: 'Search' })),
+        el('form', { class: 'stack', role: 'search', onsubmit: (event) => { event.preventDefault(); search(); } },
+          el('div', { class: 'row end' }, field('Title', box, 'grow'), el('button', { class: 'btn pri', type: 'submit', text: 'Search' })),
+          more.node),
         el('p', { class: 'small dim', text: 'What you ask for shows under On the way until it is ready to watch.' }),
         results));
     if (prefill) { box.value = prefill; kind = appState.media.films ? 'film' : kind; drawChips(); search(); } else box.focus();
