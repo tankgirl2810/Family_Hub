@@ -393,3 +393,91 @@ def test_a_tmdb_read_access_token_goes_in_a_header(app, monkeypatch):
         m._tmdb("tv/1/recommendations")
     assert sent[0][1]["Authorization"] == "Bearer eyJhbGciOiJIUzI1NiJ9.token" and "api_key" not in sent[0][0]
     assert sent[1][0]["api_key"] == "abc123" and "Authorization" not in sent[1][1]
+
+
+# ------------------------------------------------------------------ searching by director or actor
+
+PEOPLE = {"search/person": {"greta": {"results": [{"id": 1, "name": "Greta Gerwig"}]}, "margot": {"results": [{"id": 2, "name": "Margot Robbie"}]},
+                            "nobody": {"results": []}},
+          "person/1/movie_credits": {"cast": [{"id": 30, "title": "Frances Ha", "character": "Frances"}],
+                                     "crew": [{"id": 10, "title": "Barbie", "job": "Director", "popularity": 90},
+                                              {"id": 11, "title": "Lady Bird", "job": "Director", "popularity": 40},
+                                              {"id": 30, "title": "Frances Ha", "job": "Writer", "popularity": 99}]},
+          "person/2/movie_credits": {"cast": [{"id": 10, "title": "Barbie", "character": "Barbie", "popularity": 90},
+                                              {"id": 20, "title": "I, Tonya", "character": "Tonya Harding", "popularity": 50},
+                                              {"id": 21, "title": "A Chat Show", "character": "Self", "popularity": 99},
+                                              {"id": 22, "title": "Late Talk", "character": "", "genre_ids": [10767], "popularity": 99}], "crew": []},
+          "person/2/tv_credits": {"cast": [{"id": 70, "name": "Neighbours", "character": "Donna Freedman", "popularity": 5}], "crew": []},
+          "tv/70/external_ids": {"tvdb_id": 700}}
+
+
+def _people(app, monkeypatch):
+    films = {number: {"tmdbId": number, "title": title, "year": 2020} for number, title in ((10, "Barbie"), (11, "Lady Bird"), (20, "I, Tonya"))}
+
+    class Arr:
+        name = "arr"
+
+        def get(self, path, **params):
+            if path == "movie/lookup/tmdb":
+                return films.get(params["tmdbId"])
+            if path == "series/lookup":
+                return [{"tvdbId": 700, "title": "Neighbours", "seasons": [{"seasonNumber": 0}, {"seasonNumber": 1}]}] if params["term"] == "tvdb:700" else []
+            return [{"id": 5, "tmdbId": 11, "title": "Lady Bird"}]
+
+    def tmdb(path, **params):
+        return PEOPLE[path].get(params["query"].split()[0].lower()) if path == "search/person" else PEOPLE.get(path)
+
+    app.hub.config.tmdb_key = "k" * 32
+    monkeypatch.setattr(app.hub.media, "arr", lambda kind: Arr())
+    monkeypatch.setattr(app.hub.media, "_tmdb", tmdb)
+    return app.hub.media
+
+
+def test_films_are_found_by_who_directed_them_and_who_is_in_them(app, monkeypatch):
+    with app.app_context():
+        m = _people(app, monkeypatch)
+        directed = m.people_lookup("film", directors=["greta gerwig"])
+        acted = m.people_lookup("film", actors=["margot"])
+        both = m.people_lookup("film", directors=["greta"], actors=["margot"])
+        either = m.people_lookup("film", directors=["greta"], actors=["margot"], any_of=True)
+        titled = m.people_lookup("film", title="lady", directors=["greta"])
+        show = m.people_lookup("show", actors=["margot"])
+        unknown = m.people_lookup("film", directors=["greta"], actors=["nobody at all"])
+        some = m.people_lookup("film", actors=["nobody at all", "margot"], any_of=True)
+        together = m.people_lookup("film", actors=["margot", "greta"])
+    # only what she directed (not what she wrote or was in), best known first; the one on the list is marked
+    assert [(film["title"], film["in_library"]) for film in directed["results"]] == [("Barbie", False), ("Lady Bird", True)]
+    assert directed["people"] == [{"name": "Greta Gerwig", "as": "director"}] and directed["results"][0]["tmdb"] == 10
+    # chat shows she was a guest on are not films she is in
+    assert [film["title"] for film in acted["results"]] == ["Barbie", "I, Tonya"]
+    assert [film["title"] for film in both["results"]] == ["Barbie"] and [person["as"] for person in both["people"]] == ["director", "actor"]
+    # any of the names: everything either made, the one with both of them first
+    assert [film["title"] for film in either["results"]] == ["Barbie", "I, Tonya", "Lady Bird"]
+    assert [film["title"] for film in titled["results"]] == ["Lady Bird"]
+    # a show is asked for by its TVDB number, with its seasons to pick from
+    assert show["results"][0]["tvdb"] == 700 and show["results"][0]["seasons"] == [{"number": 1}]
+    # all of the names: one nobody knows means nothing; any of the names: the rest still count
+    assert unknown["results"] == [] and unknown["unknown"] == ["nobody at all"]
+    assert [film["title"] for film in some["results"]] == ["Barbie", "I, Tonya"] and some["unknown"] == ["nobody at all"]
+    # several actors: the films they are in together (the fake has no film with both in the cast)
+    assert together["results"] == [] and [person["name"] for person in together["people"]] == ["Margot Robbie", "Greta Gerwig"]
+
+
+def test_searching_by_people_over_the_api(app, client, monkeypatch):  # noqa: F811
+    login(client, "You")
+    with app.app_context():
+        _people(app, monkeypatch)
+    found = client.get("/api/media/search?kind=film&actor=margot&director=greta").get_json()
+    assert [film["title"] for film in found["results"]] == ["Barbie"] and found["unknown"] == []
+    # several names with commas between, and any one of them is enough
+    any_of = client.get("/api/media/search?kind=film&actor=margot,%20nobody&director=greta&match=any").get_json()
+    assert [film["title"] for film in any_of["results"]] == ["Barbie", "I, Tonya", "Lady Bird"] and any_of["unknown"] == ["nobody"]
+    assert client.get("/api/media/search?kind=film&actor=margot,m").status_code == 400  # one letter is not a name
+    assert client.get("/api/media/search?kind=film&actor=" + ",".join(["margot"] * 9)).status_code == 400  # nine is too many
+    assert client.get("/api/media/search?kind=film&q=").status_code == 400  # and nothing at all is still not a search
+    assert client.get("/api/state").get_json()["media"]["people_search"] is True
+    # without a TMDB key there is nobody to ask, and the page is told so in plain words
+    app.hub.config.tmdb_key = ""
+    refused = client.get("/api/media/search?kind=film&actor=margot")
+    assert refused.status_code == 502 and "TMDB API key" in refused.get_json()["error"]
+    assert client.get("/api/state").get_json()["media"]["people_search"] is False

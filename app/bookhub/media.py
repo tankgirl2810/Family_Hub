@@ -92,6 +92,15 @@ QUEUE_WORDS = {
 QUEUE_TROUBLE = ("downloadclientunavailable", "warning", "failed")
 
 
+# Searching by director or actor (people_lookup): how many titles to look up, the TMDB jobs that count as directing
+# (a show's creator counts: few shows have one director), and the parts that are not acting.
+PEOPLE_RESULTS = 20
+PEOPLE_NAMES = 8  # names in one search: each is two questions to TMDB
+DIRECTING = {"film": ("Director",), "show": ("Director", "Series Director", "Creator")}
+AS_THEMSELVES = re.compile(r"\b(self|himself|herself|themselves)\b", re.I)
+GUEST_GENRES = {10763, 10767}  # TMDB's News and Talk
+
+
 def _plain(text):
     """A title or search reduced to bare words, without a leading "The", "A" or "An": Radarr and Sonarr
     drop those and the punctuation when they search."""
@@ -738,13 +747,76 @@ class Media:
         found = arr.get("movie/lookup" if kind == "film" else "series/lookup", term=term) or []
         external_id = lambda item: item.get("tmdbId") if kind == "film" else item.get("tvdbId")  # noqa: E731
         have = {external_id(owned) for owned in arr.get("movie" if kind == "film" else "series")}
-        results = []
-        for item in found[:20]:
-            summary = self.summary(dict(item, id=None), kind)
-            summary["in_library"] = external_id(item) in have
-            summary["seasons"] = [{"number": season["seasonNumber"]} for season in item.get("seasons") or [] if season.get("seasonNumber", 0) > 0]
-            results.append(summary)
-        return results
+        return [self._looked_up(kind, item, have) for item in found[:20]]
+
+    def _looked_up(self, kind, item, have):
+        """One answer from a Radarr or Sonarr lookup, as the search pages show it. have: what is on the list already."""
+        summary = self.summary(dict(item, id=None), kind)
+        summary["in_library"] = (item.get("tmdbId") if kind == "film" else item.get("tvdbId")) in have
+        summary["seasons"] = [{"number": season["seasonNumber"]} for season in item.get("seasons") or [] if season.get("seasonNumber", 0) > 0]
+        return summary
+
+    def people_lookup(self, kind, title="", directors=(), actors=(), any_of=False):
+        """Films or shows by who directed them and who is in them: any number of names of each (and, if given, with
+        these words in the title). Every name has to match, or with any_of just one of them, the ones matching most
+        names first. Radarr and Sonarr only look up titles, so TMDB is asked who each person is and what they made,
+        and each of those is then looked up as usual. Best known first. Needs a TMDB key.
+        Returns {"results": as lookup(), "people": who TMDB took each name to be, "unknown": the names it did not know}."""
+        if not self.config.tmdb_key or self.hub.config.tag_lookups == "off":
+            raise MediaError("Searching by director or actor needs a TMDB API key. An admin can add one under Admin, Hub, Connections.")
+        from concurrent.futures import ThreadPoolExecutor
+        film = kind == "film"
+
+        def ask(path, **params):
+            answer = self._tmdb(path, **params)
+            if not isinstance(answer, dict):
+                raise MediaError("TMDB did not answer. Try again, or check the TMDB API key under Admin, Hub, Connections.")
+            return answer
+
+        def made_by(asked):
+            """Who TMDB takes a name to be, and what they directed or were in: (person, {TMDB number: credit}), or None."""
+            name, directing = asked
+            known = _dicts(ask("search/person", query=name).get("results"))
+            if not known:
+                return None
+            made = ask("person/%s/%s" % (known[0].get("id"), "movie_credits" if film else "tv_credits"))
+            if directing:
+                entries = [entry for entry in _dicts(made.get("crew")) if entry.get("job") in DIRECTING[kind]]
+            else:  # not the chat shows and documentaries an actor only turns up on as a guest
+                entries = [entry for entry in _dicts(made.get("cast")) if not AS_THEMSELVES.search(str(entry.get("character") or ""))
+                           and not GUEST_GENRES & set(entry.get("genre_ids") or [])]
+            return ({"name": known[0].get("name") or name, "as": "director" if directing else "actor"},
+                    {entry["id"]: entry for entry in entries if isinstance(entry.get("id"), int)})
+
+        asked = ([(name, True) for name in directors] + [(name, False) for name in actors])[:PEOPLE_NAMES]
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            answers = list(pool.map(made_by, asked))
+        unknown = [name for (name, _), answer in zip(asked, answers) if not answer]
+        people, credits = [answer[0] for answer in answers if answer], [answer[1] for answer in answers if answer]
+        if not credits or (unknown and not any_of):  # every name has to match, and one of them is nobody
+            return {"results": [], "people": people, "unknown": unknown}
+        entries, names = {}, {}  # names: TMDB number -> how many of the people it has
+        for made in credits:
+            for number, entry in made.items():
+                entries.setdefault(number, entry)
+                names[number] = names.get(number, 0) + 1
+        wanted = [entry for number, entry in entries.items() if any_of or names[number] == len(credits)]
+        words = _plain(title)
+        if words:
+            wanted = [entry for entry in wanted if any(words in _plain(entry.get(field)) for field in ("title", "name", "original_title", "original_name"))]
+        wanted = sorted(wanted, key=lambda entry: (-names[entry["id"]], -(entry.get("popularity") or 0)))[:PEOPLE_RESULTS]
+
+        def details(entry):
+            if film:
+                return self._film_details(entry["id"])
+            tvdb_id = (self._tmdb("tv/%s/external_ids" % entry["id"]) or {}).get("tvdb_id")
+            return self._show_details(tvdb_id) if isinstance(tvdb_id, int) else None
+
+        arr = self.arr(kind)
+        have = {owned.get("tmdbId" if film else "tvdbId") for owned in _dicts(arr.get("movie" if film else "series"))}
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            found = [item for item in pool.map(details, wanted) if item]
+        return {"results": [self._looked_up(kind, item, have) for item in found], "people": people, "unknown": unknown}
 
     # ----------------------------------------------------------- requests
 

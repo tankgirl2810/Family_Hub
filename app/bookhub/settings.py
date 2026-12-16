@@ -72,7 +72,7 @@ GROUPS = [
      "A TMDB key adds shows not on the server yet to the foot of each show's page, liked by people who liked that show: "
      "make a free account at themoviedb.org, then Settings, API, and copy the API key (or the read access token).",
      [("sonarr_url", "Sonarr address", "url"), ("sonarr_api_key", "API key (optional)", "secret"),
-      ("tmdb_key", "TMDB API key (optional, for TV suggestions)", "secret")]),
+      ("tmdb_key", "TMDB API key (optional, for TV suggestions and searching by director or actor)", "secret")]),
     ("bazarr", "Subtitles (Bazarr)",
      "Bazarr fetches subtitles for every film and episode. Languages are short codes separated by commas (en, fr). "
      "It uses free sources that need no account; an OpenSubtitles.com account (free, about 20 a day) adds the biggest one. "

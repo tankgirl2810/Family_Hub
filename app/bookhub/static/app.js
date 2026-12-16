@@ -1156,29 +1156,71 @@ async function pageMediaItem(kind, id) {
         moreLikePanel(kind, id)));
 }
 
+// The Advanced options under a film and TV search box: who directed it and who is in it, several names with commas
+// between, and whether all of them have to match or any one. The names count only while the fold is open.
+// Used by Search here and by Search and ask in Watch mode.
+function peopleOptions() {
+  const director = el('input', { type: 'search', placeholder: 'Such as Greta Gerwig', autocomplete: 'off' });
+  const actor = el('input', { type: 'search', placeholder: 'Such as Olivia Colman, Emma Stone', autocomplete: 'off' });
+  const match = el('select', {}, el('option', { value: 'all', text: 'All of the names' }), el('option', { value: 'any', text: 'Any of the names' }));
+  const can = !!appState.media.people_search;
+  const node = el('details', { class: 'search-more' }, el('summary', { text: 'Advanced options' }),
+    can ? [el('div', { class: 'row end' }, field('Directed by', director, 'grow'), field('With the actors', actor, 'grow'), field('Match', match)),
+      el('p', { class: 'small dim', text: 'Fill in either box or both, with commas between several names. "All of the names" finds what they made together; "Any of the names" finds what any one of them made. With a name, the title can stay empty, or narrow the list to titles with those words. For a TV show, its creator counts as the director.' })]
+      : el('p', { class: 'small dim', text: 'Searching by director or actor needs a TMDB API key. ' + (isAdmin() ? 'Add one under Admin, Hub, Connections.' : 'Ask an admin to add one.') }));
+  const list = (box) => box.value.split(',').map((name) => name.trim()).filter(Boolean);
+  const short = (box) => list(box).some((name) => name.length < 2);
+  // What to send with the search: { director, actor, match }, all '' when the fold is closed or empty.
+  function names() {
+    const by = can && node.open ? { director: list(director).join(','), actor: list(actor).join(',') } : { director: '', actor: '' };
+    return Object.assign(by, { match: (by.director + by.actor).includes(',') || (by.director && by.actor) ? match.value : '' });
+  }
+  return { node, names,
+    // What is wrong with what has been typed, or '' when it can be searched for.
+    notYet(titleBox) {
+      const by = names();
+      if (by.director || by.actor) return short(director) || short(actor) ? 'Type at least two letters of each name.' : '';
+      return titleBox.value.trim().length < 2 ? (can && node.open ? 'Type a title, a director or an actor: at least two letters.' : 'Type at least two letters.') : '';
+    },
+    focusWrong(titleBox) { const by = names(); (by.director && short(director) ? director : by.actor && short(actor) ? actor : titleBox).focus(); } };
+}
+// What to say about a search by people. who: a line over the results naming who each name was taken to be, so a
+// wrong match shows ("Films directed by Greta Gerwig and with Margot Robbie"), or null. none: the words for no results.
+function peopleWords(data, kind, words, any) {
+  const what = kind === 'film' ? 'films' : 'TV shows';
+  const who = (data.people || []).map((person) => (person.as === 'director' ? 'directed by ' : 'with ') + person.name).join(any ? ' or ' : ' and ');
+  const unknown = (data.unknown || []).length ? 'Nobody called ' + data.unknown.map((name) => '"' + name + '"').join(' or ') + ' was found. Check the spelling.' : '';
+  return { who: who ? el('p', { class: 'small dim', role: 'status', text: what[0].toUpperCase() + what.slice(1) + ' ' + who + ', best known first.' + (unknown ? ' ' + unknown : '') }) : null,
+    none: unknown || (who ? 'No ' + what + ' found ' + who + (words ? ' with "' + words + '" in the title' : '') + '.' : 'Nothing found. Try fewer words.') };
+}
+
 async function pageMediaSearch() {
   const results = el('div', { class: 'stack' });
   const kindSel = el('select', {}, el('option', { value: 'film', text: 'Film' }), el('option', { value: 'show', text: 'TV show' }));
   const searchBox = el('input', { type: 'search' });
+  const more = peopleOptions();
   async function search() {
-    if (searchBox.value.trim().length < 2) { fill(results, el('p', { class: 'small dim', role: 'status', text: 'Type at least two letters.' })); searchBox.focus(); return; }
+    const words = searchBox.value.trim(), by = more.names(), wrong = more.notYet(searchBox);
+    if (wrong) { fill(results, el('p', { class: 'small dim', role: 'status', text: wrong })); more.focusWrong(searchBox); return; }
     const kind = kindSel.value, run = ++searchRun;
-    const stop = searchProgress(results, searchBox.value.trim(), { sites: false, what: 'Looking up titles' });
+    const stop = searchProgress(results, words, { sites: false, what: by.director || by.actor ? 'Looking up what they made' : 'Looking up titles' });
     try {
-      const data = await api('GET', '/api/media/search?' + qs({ kind, q: searchBox.value.trim() })).finally(stop);
+      const data = await api('GET', '/api/media/search?' + qs({ kind, q: words, director: by.director, actor: by.actor, match: by.match })).finally(stop);
       if (run !== searchRun) return;  // a newer search has started; its answer goes here instead
-      fill(results, data.results.length ? el('div', { class: 'shelf' }, data.results.map((result) => posterCard(Object.assign({ kind }, result, { id: null }),
+      const { who, none } = peopleWords(data, kind, words, by.match === 'any');
+      fill(results, data.results.length ? [who, el('div', { class: 'shelf' }, data.results.map((result) => posterCard(Object.assign({ kind }, result, { id: null }),
         el('div', { class: 'stack gap6' }, result.overview ? el('div', { class: 'small dim', text: result.overview.length > 120 ? result.overview.slice(0, 120) + '…' : result.overview }) : null,
-          result.in_library ? el('div', { class: 'small ok', text: 'Already on the list' }) : requestControls(kind, result))))) : el('p',
-              { class: 'small dim', role: 'status', text: 'Nothing found. Try fewer words.' }));
+          result.in_library ? el('div', { class: 'small ok', text: 'Already on the list' }) : requestControls(kind, result)))))] : el('p',
+              { class: 'small dim', role: 'status', text: none }));
     } catch (err) { if (!(err instanceof Stale) && run === searchRun) fill(results, el('p', { class: 'bad', role: 'status', text: err.message })); }
   }
   let searchRun = 0;
   setMain(
     pageHead('Search', 'Find a film or series and ask for it. Follow it in ', el('a', { href: '#/downloads', text: 'Downloads' }), '.'),
     canRequestMedia() ? el('section', { class: 'panel cut' }, head('Search for a film or show', el('span', { class: 'small dim', text: '2160p first, then 1080p' })),
-      el('form', { class: 'row end', role: 'search', onsubmit: (event) => { event.preventDefault(); search(); } }, field('What', kindSel),
-          field('Title', searchBox), el('button', { class: 'btn pri', type: 'submit', text: 'Search' })),
+      el('form', { class: 'stack', role: 'search', onsubmit: (event) => { event.preventDefault(); search(); } },
+        el('div', { class: 'row end' }, field('What', kindSel), field('Title', searchBox), el('button', { class: 'btn pri', type: 'submit', text: 'Search' })),
+        more.node),
       results) : el('p', { class: 'dim', text: 'This profile can watch but not request new films and shows. Ask an admin.' }));
   searchBox.focus();
 }
