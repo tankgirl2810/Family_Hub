@@ -12,28 +12,32 @@ by any of them (see "Searching the library" below).
 
 ## Searching the library
 
-You build a search, then press **Search**. Until you do, the books shown stay
-as they were, and a note says the search has changed.
+Type a title, an author or a tag in the box and press **Enter** (or
+**Search**). What you typed becomes terms, shown as chips under the box.
+Picking a tag, changing a term's sign or taking a term away shows the
+matching books straight away; only words still in the box wait for **Enter**.
 
-Under the box are **Sort** and **Refine**. **Refine** opens the less-used
-settings: **Look in**, **Add tags as**, the colour key and **How to type a
-search**. Press it again (**Hide refine**) to fold them away; the choice is
-remembered.
+Under the search, beside the number of books, are three menus: **Sort**,
+**Show** (every book, the ones on the server, the ones read elsewhere, the
+ones on Kindle) and **Progress** (not started, reading, finished, gave up).
+Show and Progress work together, so "on the server" and "not started" finds
+what you could read next. On a phone the three menus are behind **Sort and
+filter**, which says how many of them are narrowing the list.
 
-Plain words typed in the box are looked for in the places switched on under
-**Look in**: **Title**, **Author**, **Series** and **Tag**. **Enter** keeps what you typed
-as terms, shown as chips under the box (Search keeps them too).
+A search that finds nothing offers the closest title, author or word the
+library has ("dracla" offers **Search for Dracula instead**).
 
-Under the chips are the tags you can pick from the part of the library you
-are in, the most used first (**All tags** shows the rest, and typing narrows
-the list). First choose how a tag you click counts under **Add tags as**
-(press **Refine** under the search box to show it):
-**+ Must have**, **− Must not have** or **∨ Any of these**, then click tags to
-add them. A tag already in the search shows pressed; clicking it
-again takes it out. A tag of the same name from several sorts (a book file's
+**Tags and options**, beside the Search button, opens the tags you can pick
+from the part of the library you are in, the most used first (**All tags**
+shows the rest, and typing narrows the list). The choice to keep it open is
+remembered. First choose how a tag you click counts beside **A tag you
+pick**: **Must have**, **Must not have** or **Any of these**, then click tags
+to add them. A tag already in the search shows pressed; clicking it again
+takes it out. A tag of the same name from several sorts (a book file's
 "Fiction" and the community's "Fiction") is one tag, found whichever sort
-carries it. Coloured dots say what each tag or term is, one dot per sort; the
-key under **Refine** explains them, and hovering shows the names:
+carries it. Coloured dots say where each tag comes from, one dot per sort;
+the key under the tags explains them, and hovering shows the names. Terms
+you typed wear a dot for where they are looked for:
 
 | Dot | Colour |
 |---|---|
@@ -45,8 +49,10 @@ key under **Refine** explains them, and hovering shows the names:
 | Family | green |
 | Mine | plum |
 
-You can type more than words (**How to type a search**, under **Refine**,
-says the same):
+At the foot of **Tags and options**, **Search options** holds the less-used
+settings: **Look for words in** (**Title**, **Author**, **Series**, **Tag**),
+what you hide from your library, and how to type a search. You can type more
+than words:
 
 - `cafe in science fiction`: "cafe" in the title (or wherever is switched on),
   tagged Science fiction. `in` takes the words up to the next keyword as a tag.
@@ -57,7 +63,7 @@ says the same):
 - `mag*`: any ending (magic, magician, Magus).
 
 The sign at the front of a chip says how it counts. Click it to cycle through
-**+** (must match), **−** (must not) and **∨ or** (one of the "or" chips will
+**+** (must match), **−** (must not) and **or** (one of the "or" chips will
 do), and click **×** to take the chip away. All + chips must match: two
 tags mean a book needs both. Two typed words of the same kind (two authors)
 mean "either".
@@ -198,7 +204,7 @@ book-data backup.
 ## Hiding tags from your own library
 
 Anyone with a profile can keep books out of their own library list: press
-**Refine** under the search box, type a tag or a role (**Rulebook**,
+**Tags and options** beside the search box, open **Search options**, type a tag or a role (**Rulebook**,
 **Adventure**, **Player aid**, **GM aid**) under **Hidden** and press
 **Hide**. Hiding an outer tag hides everything under it, so "Pathfinder 1e"
 hides one edition and "Pathfinder" the whole game. The **×** on a hidden tag

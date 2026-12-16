@@ -1070,6 +1070,7 @@ def chores_due(hub, app, tick):
     every(10, 3, "could not match Goodreads books that arrived", lambda: goodreads.reconcile(hub))
     every(10, 4, "could not match Kindle books that arrived", lambda: kindle.reconcile(hub))
     every(10, 1, "could not tidy books marked [Kindle] in the title", lambda: kindle.adopt_title_marks(hub))
+    always("could not look for covers of Kindle books", hub.covers.find_kindle)  # two a minute
     every(10, 7, "could not start the Komga sync", lambda: komga.start(hub, app))  # graphic novels and chapters, for Paperback
     always("could not send books to devices", hub.devices.send_queued)
     always("could not look books up in catalogues", lambda: hub.catalogues.run(limit=4))  # a few a minute, not hammered

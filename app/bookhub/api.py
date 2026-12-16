@@ -1,5 +1,6 @@
 """The web API used by the Family Hub pages."""
 import csv
+import difflib
 import functools
 import hashlib
 import io
@@ -715,7 +716,7 @@ def tracker_sync(who):
 @bp.post("/me/refresh")
 @profile_only
 def refresh_mine(who):
-    """The Refresh button on Personal and My books: catch up now instead of at the next background round.
+    """The Refresh button on Personal and My list: catch up now instead of at the next background round.
     Reads the library again (a book that has just arrived), fetches Hardcover if this person linked it, and
     starts putting together the comic series on their list, so their reading app's next check finds them."""
     family_hub = hub()
@@ -803,7 +804,7 @@ def reading_app(family_hub, who):
 @bp.get("/me/reading-app")
 @profile_only
 def my_reading_app(who):
-    """For My books, and the note shown on every page while something is being put together."""
+    """For My list, and the note shown on every page while something is being put together."""
     items = reading_app(hub(), who)
     from . import opds
     return jsonify({"items": items, "on_app": sum(1 for item in items if item["state"] == "on_app"), "total": len(items),
@@ -814,7 +815,7 @@ def my_reading_app(who):
 @bp.get("/me/comics-app")
 @profile_only
 def my_comics_app(who):
-    """For My books: what this person's comic app (Paperback) can get from Komga, and what's new in it."""
+    """For My list: what this person's comic app (Paperback) can get from Komga, and what's new in it."""
     from . import komga, opds
     family_hub = hub()
     if not opds.comics_elsewhere(family_hub):
@@ -855,7 +856,7 @@ def my_reading_app_have(who):
 @bp.get("/me/series")
 @profile_only
 def my_series(who):
-    """For My books to show, and look at again while a series is being put together."""
+    """For My list to show, and look at again while a series is being put together."""
     return jsonify({"series": _my_series(hub(), who)})
 
 
@@ -887,7 +888,9 @@ def _outside_fields(data):
         return None, fail("The rating should be from 1 to 5 stars.")
     return {"title": title, "author": clean(data.get("author")), "status": status, "percent": percent,
             "pages": pages if pages and pages > 0 else None, "finished": finished if status == "finished" else "",
-            "rating": rating, "kindle": kindle_title or data.get("kindle") is True}, None
+            "rating": rating, "kindle": kindle_title or data.get("kindle") is True,
+            # Amazon's number for the book, for its cover. Not sent at all: the one already noted is kept
+            "asin": kindle.clean_asin(data.get("asin")) if "asin" in data else None}, None
 
 
 def _save_outside(family_hub, who, fields):
@@ -901,7 +904,7 @@ def _save_outside(family_hub, who, fields):
         finished=fields["finished"] or None, title=fields["title"], author=fields["author"], pages=fields["pages"])
     if fields["rating"] is not None:
         family_hub.set_rating(key, who["id"], fields["rating"])
-    kindle.mark(family_hub, who["id"], key, fields["kindle"])
+    kindle.mark(family_hub, who["id"], key, fields["kindle"], fields.get("asin"))
     # no copy on the server: the background jobs look for one, and offer it on the Dashboard.
     # a Kindle book is looked for once a week for as long as it takes, anything else daily for a week
     looking = not match and can_request(who) and family_hub.config.discover_configured
@@ -926,7 +929,8 @@ def add_outside(who):
     if refusal:
         return refusal
     key, looking = _save_outside(hub(), who, fields)
-    return jsonify({"ok": True, "book_key": key, "looking": looking})
+    # the server has this book already: the reading was put on its own copy, which the page should say
+    return jsonify({"ok": True, "book_key": key, "looking": looking, "matched": key in hub().library.keys()})
 
 
 @bp.post("/me/outside/edit")
@@ -991,7 +995,7 @@ def import_outside(who):
         for book in fresh:
             _save_outside(family_hub, who, {"title": book["title"], "author": book["author"], "status": book["status"], "percent": None,
                                             "pages": None, "finished": book["finished"] if book["status"] == "finished" else "",
-                                            "rating": None, "kindle": True})
+                                            "rating": None, "kindle": True, "asin": book["asin"] or None})
         counts["saved"] = True
     return jsonify(counts)
 
@@ -1176,6 +1180,35 @@ def _this_week(family_hub, who, library, chosen):
             "family_finished": sum(1 for row in family_hub.reading_rows() if finished(row))}
 
 
+def _did_you_mean(terms, library):
+    """A search that found nothing, most likely misspelt: the title, author or word in the library closest to
+    what was typed ("dracla" -> "Dracula"), or "" when nothing is close."""
+    known = {}
+    for book in library:
+        for text in [book["title"]] + [name.strip() for name in (book["author"] or "").split("&")]:
+            if text and catalogues.author_known(text):
+                known.setdefault(text.lower(), text)
+                for word in re.findall(r"[^\W\d_]{4,}", text):
+                    known.setdefault(word.lower(), word)
+    for term in terms:
+        typed = term["value"].lower()
+        if term["sign"] == "-" or typed in known or len(typed) < 3:
+            continue
+        close = difflib.get_close_matches(typed, list(known), n=1, cutoff=0.72)
+        if close:
+            return known[close[0]]
+    return ""
+
+
+# ?status= on the book list: how far this person is with a book, whichever books ?filter= shows.
+STATUS_SHOWN = {
+    "unread": lambda book: book["status"] == "none",
+    "reading": lambda book: book["status"] == "reading",
+    "read": lambda book: book["status"] == "finished",
+    "dnf": lambda book: book["status"] == "dnf",
+}
+
+
 @bp.get("/books")
 @signed_in
 def books(who):
@@ -1195,12 +1228,14 @@ def books(who):
     mine_on_kindle = set(kindle.keys(family_hub, pid)) if pid else set()
     mine = goodreads.book_ids(family_hub, pid) if pid else {}
 
+    chosen = family_hub.covers.index()
+
     def outside(key, title, author, book_pages, progress=None):
         """A book read somewhere else (Kindle, Goodreads) dressed up like a library item, minus the files."""
         return {
             "id": None, "key": key, "title": title or key, "author": author or "", "series": "",
             "kind": kind_of.get(key, kinds.UNSORTED),
-            "formats": [], "has_cover": False, "in_library": False, "added": "", "pages": book_pages,
+            "formats": [], "has_cover": key in chosen, "cover_v": chosen.get(key), "in_library": False, "added": "", "pages": book_pages,
             "tags": tags.get(key, {"epub": [], "community": [], "family": [], "mine": []}),
             "status": progress["status"] if progress else "none", "percent": progress["percent"] if progress else 0,
             "finished": progress["finished"] if progress else None, "device": None,
@@ -1208,7 +1243,6 @@ def books(who):
             "goodreads_id": mine.get(key) or (elsewhere[key]["gr_id"] if key in elsewhere else ""),
         }
 
-    chosen = family_hub.covers.index()
     for item in items:
         item["kindle"] = False
         item["goodreads_id"] = mine.get(item["key"], "")
@@ -1234,12 +1268,17 @@ def books(who):
     typed = (set(reading) - set(keys) - kindle.imported(family_hub, pid)) if pid else set()
     for item in items:
         item["editable"] = item["key"] in typed and not item["key"].startswith("doc:")
+    numbers = kindle.asins(family_hub) if pid else {}
+    for item in items:
+        if item["editable"]:
+            item["asin"] = numbers.get(item["key"], "")
 
     tabletop.annotate(family_hub, items)  # game, edition, role, product line, language
     public = readers.index(family_hub)
     for item in items:
         item["readers"] = public.get(item["key"])  # what readers at large think; None when nobody knows
     shown = request.args.get("filter") or "all"
+    status_shown = request.args.get("status") or "any"  # narrows whatever "filter" shows: where a book is, then how far I am
     # series by chapter only make sense in the broad lists, never inside one library series
     if not (request.args.get("series") or request.args.get("collection")) and shown in ("all", "reading", "unread", "read"):
         items += chapter_items(family_hub, who, tags, ratings)
@@ -1305,7 +1344,7 @@ def books(who):
             "read": item["status"] == "finished",
             "rated4": item["rating"] >= 4,
             "pdf": "PDF" in item["formats"] and "EPUB" not in item["formats"],
-        }.get(shown, True)
+        }.get(shown, True) and STATUS_SHOWN.get(status_shown, lambda book: True)(item)
 
     as_words = search.matcher(plain, nested) if terms and plain else None
     found_as_words = [item for item in items if keep(item, as_words)] if as_words else []
@@ -1326,7 +1365,8 @@ def books(who):
     if one_series or collection:  # one series or set, run by run, in reading order
         items.sort(key=lambda item: ((item.get("series") or "").lower(), item.get("series_index") or 0, item["title"].lower()))
     return jsonify({"books": items, "total": len(items), "series_info": _series_cards(items, tags, ratings), "hidden": hidden_count,
-                    "plain_used": bool(found_as_words)})
+                    "plain_used": bool(found_as_words),
+                    "did_you_mean": "" if items or not terms else _did_you_mean(terms, family_hub.library.books())})
 
 
 def _series_cards(items, tags, ratings):
@@ -1567,6 +1607,16 @@ def book_detail(who, book_id):
                            "files": [{"format": fmt, "size": copy["sizes"].get(fmt, 0)} for fmt in sorted(copy["own_formats"])]}
                           for copy in book["copies"]]
     return jsonify(data)
+
+
+@bp.get("/covers/outside")
+@signed_in
+def outside_cover(who):
+    """The cover found for a book the library has no copy of (a Kindle book), by its key."""
+    path = hub().covers.path(request.args.get("key") or "")
+    if not path:
+        return "", 404
+    return send_file(path, mimetype="image/jpeg", max_age=86400)
 
 
 @bp.get("/books/<int:book_id>/cover")
@@ -1817,7 +1867,7 @@ def finished_this_year(family_hub, target, who, book_key):
 @bp.post("/books/<int:book_id>/shelf")
 @profile_only
 def set_shelf(who, book_id):
-    """Add a book to "My books" or take it off. Admins can do this for anyone."""
+    """Add a book to "My list" or take it off. Admins can do this for anyone."""
     book = _library_book(book_id)
     if not book:
         return fail("That book is not in the library.", 404)
@@ -1973,7 +2023,14 @@ def admin_tag_parent_set(who):
 @bp.get("/stats/me")
 @profile_only
 def stats_me(who):
-    return jsonify(hub().personal_stats(who["id"], request.args.get("kind"), request.args.get("value")))
+    year = number(request.args.get("year"), int)
+    year = year if year and 1990 <= year <= date.today().year else None  # another year of the same person's reading
+    family_hub = hub()
+    stats = family_hub.personal_stats(who["id"], request.args.get("kind"), request.args.get("value"), year)
+    # the years this person has finished anything in, newest first, for the Dashboard's year menu
+    years = {row["finished"][:4] for row in family_hub.reading_rows(who["id"]) if row["status"] == "finished" and row["finished"]}
+    stats["years"] = sorted({int(found) for found in years if found.isdigit()} | {date.today().year}, reverse=True)
+    return jsonify(stats)
 
 
 @bp.get("/stats/admin")
@@ -2043,6 +2100,13 @@ def recommendations(who):
     data = recommend.listing(family_hub, who["id"])
     data.update(ready=mine["ready"], have=mine["have"], need=mine["need"], on=family_hub.config.tag_lookups == "on")
     return jsonify(data)
+
+
+@bp.get("/me/taste")
+@profile_only
+def my_taste(who):
+    """This person's taste, for their Dashboard: how they rate, what they rate best, and what they read but rate lower."""
+    return jsonify(recommend.profile(hub(), who["id"]))
 
 
 @bp.post("/recommendations/refresh")
@@ -2829,7 +2893,7 @@ def series_cover(who, series_id):
 @bp.post("/series/<int:series_id>/mine")
 @series_only
 def series_mine(who, series_id):
-    """Put a followed series in My books (or take it out): the reading app gets every kept chapter as one book."""
+    """Put a followed series in My list (or take it out): the reading app gets every kept chapter as one book."""
     on = bool((request.get_json(silent=True) or {}).get("on"))
     if on:
         hub().series.detail(series_id)  # it must be on the series server

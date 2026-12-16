@@ -34,9 +34,9 @@ Every ten minutes Family Hub:
 
 The first time, the copy takes a few minutes (about 16 GB for 120 graphic novels).
 
-## Seeing what's new: My books
+## Seeing what's new: My list
 
-Paperback is not good at saying what it has and hasn't got yet, so **Dashboard → My books** has a **For your
+Paperback is not good at saying what it has and hasn't got yet, so **Dashboard → My list** has a **For your
 graphic novel app** section, using your own Komga login:
 
 - **Added in the last 14 days**: the volumes and chapters Komga has taken in, by series, with how many are still
@@ -64,7 +64,7 @@ docker compose --profile series up -d
 ```
 
 With `COMICS_APP=paperback` only one app ever takes graphic novels in: the book-reading app's catalogue
-(My books, the whole library and its search) leaves graphic novels and series by chapter out, and Komga only
+(My list, the whole library and its search) leaves graphic novels and series by chapter out, and Komga only
 ever has graphic novels and series by chapter, never other books. Copies the reading app downloaded before
 stay on the tablet until you delete them there. Put `COMICS_APP=readest` to send them to the reading app again.
 

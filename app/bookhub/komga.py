@@ -246,7 +246,7 @@ def sync_status(hub, library):
     from . import series
     by_name = _by_name(hub, library)
     changed = 0
-    coming = {}  # for My books (overview): chapters each series still has on the way
+    coming = {}  # for My list (overview): chapters each series still has on the way
     for followed in hub.series.shelf()["series"]:
         komga_series = by_name.get(_key(followed["title"]))
         try:
@@ -500,7 +500,7 @@ def sync_history(hub):
                 log.warning("Komga history for %s: %d " + what, profile["name"], pushed, taken)
 
 
-# ------------------------------------------------------------------ what's new, for My books
+# ------------------------------------------------------------------ what's new, for My list
 
 NEW_DAYS = 14  # how far back "recently added" looks
 FIRST_IMPORT = 2 * 3600  # books Komga took in within this long of a library's very first one came with it, not since
@@ -524,7 +524,7 @@ def _done(book):
 
 
 def overview(hub, profile_id):
-    """Everything this person's comic app can get from Komga, and what's new in it, for My books: Paperback is
+    """Everything this person's comic app can get from Komga, and what's new in it, for My list: Paperback is
     no good at saying what it does and doesn't have yet. As this person's own Komga account, so "read" is theirs."""
     from datetime import datetime, timedelta, timezone
     if not configured(hub):

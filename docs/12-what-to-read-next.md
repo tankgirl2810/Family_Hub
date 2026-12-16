@@ -7,6 +7,22 @@ Nothing happens until a person has finished or rated **five books**. Before
 that there is too little to go on, and both places say how many more are
 needed.
 
+## Your taste, on the Dashboard
+
+**Dashboard → My reading → Your taste** shows the picture Family Hub has of
+you, so the suggestions are not a mystery:
+
+- **How you rate:** your stars as five piles of books, and your average.
+- **What you rate best:** the tags that mark the books you enjoyed, with the
+  stars you gave them. A dot says where each tag comes from.
+- **Read, but rated lower:** tags on at least two books you rated, half a
+  star or more under your own average.
+- **Authors:** the ones you rate best. **Make a favourite** counts an author
+  as strongly as two five-star books and asks about them first.
+
+Under it, **More like what you like** has the first few books from both
+lists below. Only you see any of this.
+
 ## In the library you already have
 
 **Discover → In the library: similar to what I've read** shows the twelve
@@ -47,6 +63,12 @@ Things to know:
 
 - The list comes from Open Library. What is sent is an author's name or a
   subject, never who is asking.
+- With a Hardcover key (**Admin → Hub → Connections → Hardcover API key**),
+  the subject half of the list comes from Hardcover instead: popular books
+  its readers file under that genre, mood or tag. Only books that really
+  carry the word are kept. Without a key, or when Hardcover has nothing,
+  Open Library is asked as before. This part is experimental: it is written
+  from Hardcover's published notes and has not been tried with a real key.
 - It is switched off together with tag lookups: **Admin → Hub → Connections → Community tags from book catalogues → Look up tags for new
   books**.
 - Your list is yours. Nobody else sees it, admins included.

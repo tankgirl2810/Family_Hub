@@ -1,4 +1,5 @@
 """Family Hub: a family front end for the home server: books, films and TV, and more to come."""
+import gzip
 import secrets
 from datetime import timedelta
 from pathlib import Path
@@ -83,6 +84,51 @@ def create_app(config=None):
     def fonts_for_frames(reply):
         if request.path.startswith("/static/fonts/"):
             reply.headers["Access-Control-Allow-Origin"] = "*"
+        return reply
+
+    # The pages are text: a script, stylesheets and lists of books as JSON. Squeezed with gzip they are a fifth to a
+    # tenth of the size (the script 510 KB -> 136 KB; a 2,500-book library's list 1.7 MB -> about 200 KB), which is
+    # the difference between a quick page and a slow one away from home. Pictures, book files and anything sent
+    # as a stream (downloads, progress feeds) go as they are.
+    squeezed = {}  # static files, squeezed once each: {(path, etag): bytes}
+
+    @app.after_request
+    def squeeze(reply):
+        kind = reply.mimetype or ""
+        if (reply.status_code != 200 or request.method != "GET" or reply.headers.get("Content-Encoding")
+                or "gzip" not in request.headers.get("Accept-Encoding", "").lower() or request.headers.get("Range")
+                or not (kind.startswith("text/") or kind in ("application/json", "application/javascript", "image/svg+xml"))
+                or kind == "text/event-stream"):
+            return reply
+        static_file = reply.direct_passthrough and request.path.startswith("/static/")
+        if reply.is_streamed and not static_file:
+            return reply
+        if (reply.content_length or 0) > 8_000_000:
+            return reply
+        key = (request.path, reply.headers.get("ETag")) if static_file and reply.headers.get("ETag") else None
+        packed = squeezed.get(key) if key else None
+        if packed is None:
+            reply.direct_passthrough = False
+            plain = reply.get_data()
+            shut = getattr(reply.response, "close", None)
+            if shut:
+                shut()
+            if len(plain) < 1000:  # too small to be worth it
+                reply.set_data(plain)
+                return reply
+            packed = gzip.compress(plain, 6, mtime=0)
+            if key:
+                if len(squeezed) > 200:
+                    squeezed.clear()
+                squeezed[key] = packed
+        shut = getattr(reply.response, "close", None)
+        if shut:  # the file a static reply was reading from: set_data below would drop it still open
+            shut()
+        reply.direct_passthrough = False
+        reply.set_data(packed)
+        reply.headers["Content-Encoding"] = "gzip"
+        reply.headers["Content-Length"] = str(len(packed))
+        reply.vary.add("Accept-Encoding")
         return reply
 
     @app.teardown_appcontext

@@ -164,7 +164,7 @@ too), tagged **Chapter by chapter** and with how far publication has got: **Ongo
 **Hiatus**, **Finished** (or Cancelled, Licensed). The reading site's own genres become
 community tags. All of these can be searched and picked like any tag, and the series can
 be sorted with the rest. Each card shows how many chapters have been read and how many
-are new, and has **Add to my books** and, once the comic file is made, **Download CBZ**; the title opens the series, where chapters can be
+are new, and has **Add to my list** and, once the comic file is made, **Download CBZ**; the title opens the series, where chapters can be
 read in the browser.
 
 ### The same series followed twice, and deleting one
@@ -184,7 +184,7 @@ Hub asks first, naming the series and its site and saying what will go:
 - it is no longer followed, and any of its chapters still waiting come off
   the download queue;
 - the chapters kept on the server are deleted, with the comic file made from
-  them, and it comes out of everyone's My books;
+  them, and it comes out of everyone's My list;
 - any of its chapters set aside in needs-attention go too.
 
 Chapters read in the copy you delete are marked read in the copy you keep,
@@ -257,7 +257,7 @@ not yet been tried on a real iPad.**
 
 ## Reading in Readest, as one book
 
-Press **Add to my books** on a series' page. Your reading app's catalogue (guide 9) then has the series
+Press **Add to my list** on a series' page. Your reading app's catalogue (guide 9) then has the series
 as **one book**: every chapter kept so far, in order, with a contents entry per chapter. The catalogue
 offers the comic file above as a second download once it is made. Either is kept on the tablet, so it
 reads offline. A long series comes as parts of 50 chapters, the same parts as the comic files. While the

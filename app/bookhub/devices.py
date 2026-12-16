@@ -1,4 +1,4 @@
-"""Devices, each person's "My books" shelf, and sending books to a Kindle.
+"""Devices, each person's "My list" shelf, and sending books to a Kindle.
 
 A profile lists the devices and apps it reads on. Readest and KOReader fetch
 books themselves from the profile's private catalogue (see opds.py). A Kindle
@@ -131,7 +131,7 @@ class Devices:
     # -------------------------------------------------------------- shelf
 
     def shelf(self, profile_id):
-        """{book_key: date added} for one profile's "My books"."""
+        """{book_key: date added} for one profile's "My list"."""
         return {row["book_key"]: row["added"] for row in
                 self.hub.con().execute("SELECT book_key, added FROM shelf WHERE profile_id=?", (profile_id,))}
 

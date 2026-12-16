@@ -103,7 +103,7 @@ def forget_profile(hub, profile_id):
 
 
 def my_books(hub, profile_id):
-    """Series followed chapter by chapter that a person put in My books, for their reading app (opds.py)."""
+    """Series followed chapter by chapter that a person put in My list, for their reading app (opds.py)."""
     try:
         return [int(series_id) for series_id in json.loads(db.kv_get(hub.con(), "series:mine:%d" % profile_id) or "[]")]
     except (ValueError, TypeError):
@@ -132,7 +132,7 @@ def set_aside(hub, title, source):
 
 def forget(hub, series_id):
     """Take away everything Family Hub itself keeps for a series by chapter: its comic files, the books made of
-    it for reading apps and the apps' places in them, its place in everyone's My books, and when it was last
+    it for reading apps and the apps' places in them, its place in everyone's My list, and when it was last
     looked at. The series server is not asked anything. Tags and ratings go by title, not by copy, so they stay
     for another copy of the same series."""
     from . import chapterfile

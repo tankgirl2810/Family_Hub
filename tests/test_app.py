@@ -36,6 +36,12 @@ def app(tmp_path, monkeypatch):
     from bookhub import opds
     for job in list(opds._jobs.values()):
         job.join(30)
+    # Each test has a database of its own, and the app keeps a connection per database open for the life of the
+    # thread: with a few hundred tests that runs the whole session out of file handles. Close this test's.
+    from bookhub import db
+    kept = getattr(db._local, "conns", None) or {}
+    for path in [found for found in kept if found.startswith(str(tmp_path))]:
+        kept.pop(path).close()
 
 
 @pytest.fixture()
@@ -207,6 +213,98 @@ def test_recommendations(client):
     assert any(not b["in_library"] for b in books)  # tag packs suggest books to look for
     unread_first = [b["already_read"] for b in books]
     assert unread_first == sorted(unread_first)
+
+
+def test_taste_profile(client):
+    """The Dashboard's taste profile: how I rate, what I rate best, what I read but rate lower."""
+    login(client, "You")
+    for title, stars in (("Persuasion", 5), ("Emma", 5), ("Wuthering Heights", 1), ("Dracula", 2), ("Little Women", 4)):
+        assert client.post("/api/books/%d/rating" % book_id(client, title), json={"rating": stars}).status_code == 200
+    taste = client.get("/api/me/taste").get_json()
+    assert taste["ready"] and taste["have"] >= taste["need"]
+    assert sum(taste["ratings"]["spread"]) == taste["ratings"]["count"] >= 5
+    assert taste["ratings"]["spread"][0] >= 1 and taste["ratings"]["spread"][4] >= 2  # ones first, fives last
+    assert 1 <= taste["ratings"]["average"] <= 5
+    assert taste["likes"] and all(like["books"] >= 1 and like["kind"] in ("epub", "community", "family", "mine") for like in taste["likes"])
+    assert "fiction" not in {like["tag"].lower() for like in taste["likes"]}  # too broad to say anything
+    austen = next(author for author in taste["authors"] if author["name"] == "Jane Austen")
+    assert austen["average"] == 5 and austen["books"] >= 2 and austen["liked"] is False
+    # two low-rated Gothic books against a higher average: read, but not loved
+    assert "gothic" in {cool["tag"].lower() for cool in taste["cooler"]}
+    assert all(cool["average"] <= taste["ratings"]["average"] - 0.5 for cool in taste["cooler"])
+    client.post("/api/me/authors", json={"author": "Jane Austen", "how": "like"})
+    again = client.get("/api/me/taste").get_json()
+    assert "Jane Austen" in again["liked_authors"] and next(a for a in again["authors"] if a["name"] == "Jane Austen")["liked"]
+    client.post("/api/logout")
+    assert client.get("/api/me/taste").status_code in (401, 403)
+
+
+def test_stats_for_another_year(client):
+    login(client, "You")
+    now = client.get("/api/stats/me").get_json()
+    assert now["years"][0] == now["year"] and now["years"] == sorted(now["years"], reverse=True)
+    before = client.get("/api/stats/me?year=%d" % (now["year"] - 1)).get_json()
+    assert before["year"] == now["year"] - 1 and len(before["months"]) == 12
+    assert client.get("/api/stats/me?year=nonsense").get_json()["year"] == now["year"]
+    assert client.get("/api/stats/me?year=3000").get_json()["year"] == now["year"]
+
+
+def test_suggestions_ask_hardcover_for_subjects_when_it_has_a_key(monkeypatch):
+    """With a Hardcover key, "because you like X" comes from Hardcover's genres and moods, and only from books
+    that really carry the word; without one, or when Hardcover has nothing, Open Library is asked as before."""
+    from types import SimpleNamespace
+    from bookhub import recommend
+    asked = []
+
+    def hardcover(config, wanted, **options):
+        asked.append((wanted, options.get("fields")))
+        if wanted == "Empty":
+            return []
+        if wanted == "Broken":
+            raise recommend.catalogues.LookupError_("it refused the API key")
+        return [{"title": "The Night Circus", "author_names": ["Erin Morgenstern"], "release_year": 2011, "moods": ["Pining", "dark"]},
+                {"title": "Pine Trees of the World", "author_names": ["A. Forester"], "genres": ["Nature"]},  # matched "pining" loosely
+                {"title": "No author", "author_names": [], "tags": ["pining"]}]
+
+    def open_library(url, params, headers=None):
+        asked.append(("open library", params.get("q") or params.get("author")))
+        return {"docs": [{"title": "From Open Library", "author_name": ["Someone Else"], "first_publish_year": 2001}]}
+
+    monkeypatch.setattr(recommend.catalogues, "hardcover_search", hardcover)
+    monkeypatch.setattr(recommend.catalogues, "_get", open_library)
+    with_key, without = SimpleNamespace(hardcover_key="abc"), SimpleNamespace(hardcover_key="")
+    assert list(recommend.candidates([], ["Pining"], with_key)) == [
+        ("The Night Circus", "Erin Morgenstern", 2011, None, "Because you like Pining")]
+    assert asked == [("Pining", "genres,moods,tags")]
+    for subject in ("Empty", "Broken"):  # nothing there, or out of reach: Open Library answers instead
+        assert [found[0] for found in recommend.candidates([], [subject], with_key)] == ["From Open Library"]
+    asked.clear()
+    assert [found[0] for found in recommend.candidates([], ["Pining"], without)] == ["From Open Library"]
+    assert [found[0] for found in recommend.candidates([], ["Pining"])] == ["From Open Library"]
+    assert all(source == "open library" for source, _ in asked)
+
+
+def test_text_is_sent_squeezed(client):
+    """Scripts, styles and JSON go out gzipped to browsers that ask; pictures and small replies go as they are."""
+    import gzip
+    login(client, "You")
+    asks = {"Accept-Encoding": "gzip, deflate, br"}
+    plain = client.get("/api/books")
+    assert "Content-Encoding" not in plain.headers  # nobody asked
+    packed = client.get("/api/books", headers=asks)
+    assert packed.headers["Content-Encoding"] == "gzip" and "Accept-Encoding" in packed.headers["Vary"]
+    assert gzip.decompress(packed.data) == plain.data and len(packed.data) < len(plain.data) / 3
+    assert int(packed.headers["Content-Length"]) == len(packed.data)
+    script = client.get("/static/app.js", headers=asks)
+    assert script.headers["Content-Encoding"] == "gzip" and len(script.data) < 200_000
+    assert gzip.decompress(script.data) == client.get("/static/app.js").data
+    assert client.get("/static/app.js", headers=asks).data == script.data  # the second time from the kept copy
+    # unchanged since last time: still a bare 304, nothing to squeeze
+    assert client.get("/static/app.js", headers=dict(asks, **{"If-None-Match": script.headers["ETag"]})).status_code == 304
+    font = client.get("/static/fonts/archivo-normal-latin.woff2", headers=asks)
+    assert font.status_code == 200 and "Content-Encoding" not in font.headers  # already as small as it gets
+    assert "Content-Encoding" not in client.get("/healthz", headers=asks).headers  # a few bytes: not worth it
+    assert "Content-Encoding" not in client.post("/api/logout", headers=asks).headers
 
 
 def test_device_sync(app, client):
@@ -414,6 +512,41 @@ def test_kind_guesses():
     assert guess("Corebook", formats=["PDF"], origin="VampireTheMasqueradeV5/Corebook.pdf") == ("Tabletop", vtm + ["Vampire: The Masquerade V5"])
     assert guess("AD&D - Complete Set of 26 Books")[0] == "Tabletop"
     assert guess("Revised Economics", tags=["Economics"]) == ("Non-fiction", [])  # edition tags are for tabletop only
+
+
+def test_status_narrows_whatever_the_filter_shows(client):
+    """The Library's two menus: where a book is (filter) and how far I am with it (status)."""
+    login(client, "You")
+    titles = lambda query: {b["title"] for b in client.get("/api/books?" + query).get_json()["books"]}  # noqa: E731
+    everything = titles("filter=all")
+    assert titles("filter=all&status=any") == everything
+    for status, kept in (("unread", "none"), ("reading", "reading"), ("read", "finished"), ("dnf", "dnf")):
+        found = client.get("/api/books?status=" + status).get_json()["books"]
+        assert all(b["status"] == kept for b in found)
+    # the two combine: on the server AND not started
+    both = client.get("/api/books?filter=library&status=unread").get_json()["books"]
+    assert both and all(b["in_library"] and b["status"] == "none" for b in both)
+    assert titles("filter=library&status=unread") < titles("filter=library")
+    assert titles("status=nonsense") == everything  # an unknown status narrows nothing
+
+
+def test_a_misspelt_search_offers_the_closest_thing(client):
+    login(client, "You")
+    term = lambda value: json.dumps([{"fields": ["title", "author"], "value": value, "sign": "+"}])  # noqa: E731
+    found = client.get("/api/books", query_string={"terms": term("dracla")}).get_json()
+    assert found["books"] == [] and found["did_you_mean"] == "Dracula"
+    assert client.get("/api/books", query_string={"terms": term("austn")}).get_json()["did_you_mean"] == "Austen"
+    assert client.get("/api/books", query_string={"terms": term("zzzzqqq")}).get_json()["did_you_mean"] == ""
+    assert client.get("/api/books", query_string={"terms": term("Dracula")}).get_json()["did_you_mean"] == ""  # it found books
+    assert client.get("/api/books").get_json()["did_you_mean"] == ""
+
+
+def test_adding_a_book_the_server_has_says_so(client):
+    login(client, "You")
+    mine = client.post("/api/me/outside", json={"title": "Cranford", "author": "Elizabeth Gaskell", "status": "finished"}).get_json()
+    assert mine["matched"] is False
+    theirs = client.post("/api/me/outside", json={"title": "Dracula", "author": "Bram Stoker", "status": "reading"}).get_json()
+    assert theirs["matched"] is True
 
 
 def test_kinds_filter_and_sorting(client):
@@ -663,7 +796,7 @@ def test_private_catalogue_for_reading_apps(app, client):
     you = auth("You", "demo")
     root = client.get("/opds", headers=you)
     assert root.status_code == 200 and b"/opds/mine" in root.data and "kind=navigation" in root.headers["Content-Type"]
-    # Apps that download new books by themselves follow the feed marked sort/new: My books, never the whole library.
+    # Apps that download new books by themselves follow the feed marked sort/new: My list, never the whole library.
     # No other title may read as "newest" either, since Readest takes that as the mark too.
     import re as _re
     assert b'rel="http://opds-spec.org/sort/new" href="/opds/mine"' in root.data
@@ -3317,7 +3450,7 @@ def test_a_comic_series_is_one_book_in_the_catalogue(app, client):
     assert "pre-paginated" in opf and opf.count("<itemref") == 6
     assert [epub.read(n) for n in sorted(n for n in epub.namelist() if n.startswith("OEBPS/images/"))] ==         [b"v01-p1", b"v01-p2", b"v02-p1", b"v02-p2", b"v10-p1", b"v10-p2"]
     assert client.get("/opds/series-file?name=Dracula", headers=you).status_code == 404  # not a comic series
-    # Choosing one volume for My books brings the whole series, once.
+    # Choosing one volume for My list brings the whole series, once.
     vol2 = next(b for b in library.books() if b.get("series") == "Cherry Magic!" and b.get("series_index") == 2)
     client.post("/api/books/%d/shelf" % vol2["id"], json={"on": True})
     mine = client.get("/opds/mine", headers=you).get_data(as_text=True)
@@ -3358,7 +3491,7 @@ def test_a_big_or_damaged_comic_series_still_reaches_the_reading_app(app, client
     you = {"Authorization": "Basic " + base64.b64encode(b"You:demo").decode()}
     vol1 = next(b for b in library.books() if b.get("series") == "Magus" and b.get("series_index") == 1)
     client.post("/api/books/%d/shelf" % vol1["id"], json={"on": True})
-    # While it is being put together, My books lists it without a download, under an id of its own.
+    # While it is being put together, My list lists it without a download, under an id of its own.
     hold = threading.Event()
     real = opds._series_book_make
     monkeypatch.setattr(opds, "_series_book_make", lambda *a: (hold.wait(10), real(*a)))
@@ -3399,7 +3532,7 @@ def test_a_big_or_damaged_comic_series_still_reaches_the_reading_app(app, client
     monkeypatch.setattr(opds, "FILE_WAIT", 20)
     book = client.get("/opds/series-book?name=Magus", headers=you)
     assert book.status_code == 200 and "Volume 2" in zipfile.ZipFile(io.BytesIO(book.data)).read("OEBPS/nav.xhtml").decode()
-    # Refresh on Personal and My books says the series on the list is ready for the reading app.
+    # Refresh on Personal and My list says the series on the list is ready for the reading app.
     r = client.post("/api/me/refresh").get_json()
     assert r == {"hardcover": None, "hardcover_error": "", "series_ready": 1, "series_making": 0}
     client.post("/api/login", json={"guest": True})
@@ -3593,7 +3726,7 @@ def test_a_followed_series_goes_to_the_reading_app_as_one_book_with_chapters(app
         return Answer(chapter_file(int(m.group(1))) if m else b"cover")
     monkeypatch.setattr(series.Series, "raw", fake_raw)
     you = {"Authorization": "Basic " + base64.b64encode(b"You:demo").decode()}
-    assert client.get("/opds/chapters-book/7", headers=you).status_code == 404  # not in My books yet
+    assert client.get("/opds/chapters-book/7", headers=you).status_code == 404  # not in My list yet
     assert client.get("/api/series/7").get_json()["mine"] is False
     assert client.post("/api/series/7/mine", json={"on": True}).get_json() == {"mine": True}
     assert client.get("/api/series/7").get_json()["mine"] is True
@@ -4083,7 +4216,7 @@ def test_a_chapter_listed_twice_is_kept_once_preferring_the_18_plus_copy(app, cl
     epub = zipfile.ZipFile(io.BytesIO(client.get("/opds/chapters-book/7", headers=you).data))
     assert re.findall(r'<a href="[^"]+">([^<]+)</a>', epub.read("OEBPS/nav.xhtml").decode()) == ["Chapter 1 · Light (1)", "Chapter 2 · (18+)"]
     assert "Chapter 2 · (18+)</p>" in epub.read("OEBPS/pages/p00002.xhtml").decode()
-    # My books follows the comic file the reading app is offered: waiting until it is made, then fetched.
+    # My list follows the comic file the reading app is offered: waiting until it is made, then fetched.
     chapters_items = lambda: [(i["version"], i["state"]) for i in client.get("/api/me/reading-app").get_json()["items"] if i["kind"] == "chapters"]  # noqa: E731
     assert chapters_items() == [("", "waiting")]
     with app.app_context():

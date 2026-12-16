@@ -47,6 +47,8 @@ class KindleError(ValueError):
 
 def ready(con):
     con.executescript(SCHEMA)
+    if "asin" not in {row["name"] for row in con.execute("PRAGMA table_info(kindle_marks)")}:
+        con.execute("ALTER TABLE kindle_marks ADD COLUMN asin TEXT NOT NULL DEFAULT ''")  # Amazon's number for the book, when known
 
 
 def fix_author(name):
@@ -92,12 +94,19 @@ def bring_in(hub, profile_id, payload, today=None):
     today = (today or date.today()).isoformat()
     con = hub.con()
     ready(con)
+    from . import outsidecopy
     known = {db.make_key(book["title"], book["author"]): book["key"] for book in hub.library.books()}
     reading = {row["book_key"]: row for row in hub.reading_rows(profile_id)}
+    # a book this person already typed in ("Freeing Luka") is the same book as the shop's
+    # "Freeing Luka (Clecanian Series Book 1)": one entry, not two
+    typed = {db.key_slug(outsidecopy.plain_title(row["title"])): row["book_key"] for row in reading.values()
+             if row["title"] and row["book_key"] not in known.values() and not row["book_key"].startswith("doc:")}
     counts = {"books": len(books), "new": 0, "moved": 0, "started": 0}
     for book in books:
         old = con.execute("SELECT * FROM kindle_books WHERE profile_id=? AND asin=?", (profile_id, book["asin"])).fetchone()
         key = old["book_key"] if old else _key(hub, book["title"], book["author"], known)
+        if not old and key not in known.values():
+            key = typed.get(db.key_slug(outsidecopy.plain_title(book["title"])), key)
         position = book["position"] if book["position"] is not None else (old["position"] if old else 0)
         if old is None:
             counts["new"] += 1
@@ -116,7 +125,7 @@ def bring_in(hub, profile_id, payload, today=None):
         hub.ensure_meta(key, book["title"], book["author"], source="library" if key in known.values() else "outside")
         # position 1 is the cover: opened at most. Past it, the book is being read, unless they said it is finished.
         row = reading.get(key)
-        if position > 1 and (row is None or row["status"] not in ("reading", "finished")):
+        if position > 1 and (row is None or row["status"] not in ("reading", "finished", "dnf")):  # given up on stays given up on
             hub.save_reading(profile_id, key, status="reading", source=SOURCE, device="Kindle", title=book["title"], author=book["author"])
             counts["started"] += 1
     con.commit()
@@ -134,6 +143,7 @@ COLUMNS = {
     "finished": ("date finished", "finished", "date read", "read date", "completion date", "completed", "date completed",
                  "end date", "end time", "end timestamp", "last read", "last read date"),
     "status": ("status", "reading status", "read status", "state"),
+    "asin": ("asin",),
 }
 SHEET_MOST = 20000  # rows; a list past this is not one person's reading
 
@@ -191,7 +201,8 @@ def read_sheet(text):
         title = db.clean_tag(re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", cell(row, "title")))[:300]  # no "(Series Book 3)"
         if not title or title.lower() in ("not available", "n/a", "unknown"):
             continue
-        book = books.setdefault(db.key_slug(title), {"title": title, "author": "", "finished": "", "status": ""})
+        book = books.setdefault(db.key_slug(title), {"title": title, "author": "", "finished": "", "status": "", "asin": ""})
+        book["asin"] = book["asin"] or clean_asin(cell(row, "asin"))
         book["author"] = book["author"] or db.clean_tag(fix_author(cell(row, "author")))[:300]
         book["finished"] = max(book["finished"], _day(cell(row, "finished")))
         book["status"] = _status(cell(row, "status")) or book["status"]
@@ -207,12 +218,29 @@ def split_mark(title):
     return (plain.strip() or title, True) if plain != (title or "") else (title, False)
 
 
-def mark(hub, profile_id, book_key, on=True):
-    """Note (or stop noting) that this person read a book on Kindle. For books typed in, not ones from the export file."""
+def clean_asin(value):
+    """Amazon's ten-character number for a book, or "" for anything else."""
+    value = str(value or "").strip().upper()
+    return value if ASIN.match(value) else ""
+
+
+def asins(hub):
+    """{book key: ASIN} for every Kindle book whose Amazon number is known: from an export file, a list brought in, or typed."""
+    con = hub.con()
+    ready(con)
+    return {row["book_key"]: row["asin"] for row in con.execute(
+        "SELECT book_key, asin FROM kindle_marks WHERE asin!='' UNION SELECT book_key, asin FROM kindle_books")}
+
+
+def mark(hub, profile_id, book_key, on=True, asin=None):
+    """Note (or stop noting) that this person read a book on Kindle. For books typed in, not ones from the export file.
+    asin: the book's Amazon number when it is known; None leaves the one already noted."""
     con = hub.con()
     ready(con)
     if on:
         con.execute("INSERT OR IGNORE INTO kindle_marks(profile_id, book_key) VALUES(?,?)", (profile_id, book_key))
+        if asin is not None:
+            con.execute("UPDATE kindle_marks SET asin=? WHERE profile_id=? AND book_key=?", (clean_asin(asin), profile_id, book_key))
     else:
         con.execute("DELETE FROM kindle_marks WHERE profile_id=? AND book_key=?", (profile_id, book_key))
     con.commit()

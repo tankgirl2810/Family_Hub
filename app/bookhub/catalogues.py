@@ -532,22 +532,24 @@ class Catalogues:
 HARDCOVER = "https://api.hardcover.app/v1/graphql"
 
 
-def hardcover_info(config, book):
-    """Hardcover's record of a book, or None. EXPERIMENTAL: written from Hardcover's published API notes and
-    not yet tried with a real key."""
+def hardcover_search(config, wanted, per_page=5, fields=None, weights=None, sort=None):
+    """Hardcover's book search: the documents it found, best first. fields, weights and sort are its own search
+    options (docs.hardcover.app, Searching): fields is which parts of a book are looked in, comma separated.
+    EXPERIMENTAL: written from Hardcover's published API notes and not yet tried with a real key."""
     token = (config.hardcover_key or "").strip()
     if not token.lower().startswith("bearer "):
         token = "Bearer " + token
-    title, author = attempts(book)[-1]
-    query = 'query($q: String!) { search(query: $q, query_type: "Book", per_page: 5, page: 1) { results } }'
-    wanted = title + (" " + author if author_known(author) else "")
+    extra = {"fields": fields, "weights": weights, "sort": sort}
+    extra = {name: value for name, value in extra.items() if value}
+    query = ("query($q: String!, $n: Int!%s) { search(query: $q, query_type: \"Book\", per_page: $n, page: 1%s) { results } }"
+             % ("".join(", $%s: String!" % name for name in extra), "".join(", %s: $%s" % (name, name) for name in extra)))
     now = time.monotonic()
     wait = _last_asked.get("hardcover", 0) + 1.5 - now
     if wait > 0:
         time.sleep(wait)
     _last_asked["hardcover"] = time.monotonic()
     try:
-        reply = requests.post(HARDCOVER, json={"query": query, "variables": {"q": wanted}},
+        reply = requests.post(HARDCOVER, json={"query": query, "variables": dict(extra, q=wanted, n=per_page)},
                               headers=dict(AGENT, authorization=token), timeout=TIMEOUT)
         if reply.status_code == 429:
             raise SlowDown("Hardcover asked us to slow down")
@@ -558,8 +560,16 @@ def hardcover_info(config, book):
     except (requests.RequestException, ValueError) as exc:
         raise LookupError_(str(exc))
     results = ((payload.get("data") or {}).get("search") or {}).get("results") or {}
-    for hit in results.get("hits") or []:
-        doc = hit.get("document") or {}
+    if not isinstance(results, dict):
+        return []
+    return [hit.get("document") or {} for hit in results.get("hits") or [] if isinstance(hit, dict)]
+
+
+def hardcover_info(config, book):
+    """Hardcover's record of a book, or None. EXPERIMENTAL: written from Hardcover's published API notes and
+    not yet tried with a real key."""
+    title, author = attempts(book)[-1]
+    for doc in hardcover_search(config, title + (" " + author if author_known(author) else "")):
         if same_book(title, author, doc.get("title"), doc.get("author_names")):
             return doc
     return None

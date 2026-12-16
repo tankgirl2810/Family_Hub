@@ -362,8 +362,8 @@ Search and tags narrow it down.
 |---|---|
 | Faded cover with **Already read** across it | You have finished this book. Other people see it as usual |
 | **Reading** and a percentage across the cover | You are part-way through it |
-| **ELSEWHERE** on the cover, **Read outside the library** | A book you added under **Dashboard → Add a book read elsewhere**, or that came from Hardcover; the library has no copy |
-| **Already in my library** | It is on your My books list ([guide 9](09-devices-and-my-books.md)) |
+| **ELSEWHERE** on the cover, **Not on the server** | A book you added with **Library → Add a book**, or that came from Hardcover; the library has no copy |
+| **Already in my library** | It is on your My list ([guide 9](09-devices-and-my-books.md)) |
 | **On Kindle only** | Someone in the family has it on Goodreads; the library has no copy ([guide 11](11-goodreads.md)) |
 | **My rating** | The stars you gave it |
 | **★ Readers** | The average rating from readers at large, and where it came from |

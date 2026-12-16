@@ -174,6 +174,61 @@ def for_you(hub, profile_id, index=None):
     return result
 
 
+def profile(hub, profile_id):
+    """A person's taste, for them to look at (Dashboard): how their stars spread, the tags and authors they rate
+    best, and the ones they read a good deal of but rate lower. Worked out from the same picture as the suggestions.
+
+    {"ready", "have", "need", "ratings": {"count", "average", "spread": [ones..fives]},
+     "likes": [{"tag", "kind", "books", "average"}], "cooler": [the same], "authors": [{"name", "books", "average", "liked"}],
+     "liked_authors": [names], "disliked_authors": [names]}"""
+    con = hub.con()
+    index = hub.tag_index(profile_id)
+    mine = taste(hub, profile_id, index)
+    ratings = {row["book_key"]: row["rating"] for row in con.execute(
+        "SELECT book_key, rating FROM ratings WHERE profile_id=?", (profile_id,))}
+    finished = {row["book_key"] for row in hub.reading_rows(profile_id) if row["status"] == "finished"}
+    keys = hub.library.keys()
+    meta = {row["book_key"]: row["author"] for row in con.execute("SELECT book_key, author FROM book_meta")}
+    spread = [sum(1 for stars in ratings.values() if stars == wanted) for wanted in (1, 2, 3, 4, 5)]
+    overall = round(sum(ratings.values()) / len(ratings), 1) if ratings else None
+    # for every tag and author: the books read or rated, and the stars given
+    tag_books, tag_stars, tag_kind = defaultdict(int), defaultdict(list), {}
+    author_books, author_stars = defaultdict(int), defaultdict(list)
+    for key in set(ratings) | finished:
+        for kind, found in index.get(key, {}).items():
+            for tag in found:
+                tag_kind.setdefault(tag.lower(), kind)  # the first sort of tag that carries it gives the dot its colour
+        for lower in _tags_of(index, key):
+            tag_books[lower] += 1
+            if key in ratings:
+                tag_stars[lower].append(ratings[key])
+        for name in _authors(keys[key]["author"] if key in keys else meta.get(key, "")):
+            author_books[name] += 1
+            if key in ratings:
+                author_stars[name].append(ratings[key])
+    average = lambda stars: round(sum(stars) / len(stars), 1) if stars else None  # noqa: E731
+    rarity = _rarity(hub, index)
+    author_names = {author.lower() for author in mine["authors"]}
+    said = lambda lower: {"tag": mine["names"].get(lower, lower), "kind": tag_kind.get(lower, "epub"),  # noqa: E731
+                          "books": tag_books[lower], "average": average(tag_stars[lower])}
+    ranked = sorted(((weight * rarity(lower), lower) for lower, weight in mine["tags"].items()
+                     if weight > 0 and lower not in TOO_BROAD and lower not in author_names and tag_stars.get(lower)), reverse=True)
+    likes = [said(lower) for _, lower in ranked[:8]]
+    # read a good deal of, rated under their own average: at least two rated books, half a star or more below
+    cooler = sorted((lower for lower, stars in tag_stars.items()
+                     if len(stars) >= 2 and overall is not None and average(stars) <= overall - 0.5 and lower not in TOO_BROAD),
+                    key=lambda lower: (average(tag_stars[lower]), -tag_books[lower]))
+    liked_lower = {name.lower() for name in author_prefs(hub, profile_id)["like"]}
+    best = sorted(((weight, name) for name, weight in mine["authors"].items() if weight > 0 and author_books.get(name)), reverse=True)
+    prefs = author_prefs(hub, profile_id)
+    return {"ready": mine["ready"], "have": mine["have"], "need": mine["need"],
+            "ratings": {"count": len(ratings), "average": overall, "spread": spread},
+            "likes": likes, "cooler": [said(lower) for lower in cooler[:4]],
+            "authors": [{"name": name, "books": author_books[name], "average": average(author_stars[name]),
+                         "liked": name.lower() in liked_lower} for _, name in best[:6]],
+            "liked_authors": prefs["like"], "disliked_authors": prefs["dislike"]}
+
+
 # -------------------------------------------------- books the library lacks
 
 def favourites(hub, profile_id, mine=None, index=None):
@@ -200,8 +255,24 @@ def _english(doc):
     return not doc.get("language") or "eng" in doc["language"]
 
 
-def candidates(authors, subjects):
-    """Ask Open Library. Yields (title, author, year, cover id, reason)."""
+def _hardcover_subject(config, subject):
+    """Well-read books Hardcover's readers file under this genre, mood or tag: [(title, author, year)].
+    Only books that really carry the word are kept, so a liking for "Pining" brings no books about pine trees."""
+    docs = catalogues.hardcover_search(config, subject, per_page=20, fields="genres,moods,tags", weights="3,2,1",
+                                       sort="_text_match:desc,users_count:desc")
+    found = []
+    for doc in docs:
+        filed = {str(word).lower() for name in ("genres", "moods", "tags") for word in (doc.get(name) or []) if isinstance(word, str)}
+        names = [name for name in (doc.get("author_names") or []) if isinstance(name, str)]
+        if subject.lower() in filed and doc.get("title") and names:
+            found.append((doc["title"], names[0], doc.get("release_year") if isinstance(doc.get("release_year"), int) else None))
+    return found
+
+
+def candidates(authors, subjects, config=None):
+    """Ask the catalogues. Yields (title, author, year, cover id, reason). Authors come from Open Library. Subjects
+    come from Hardcover when the library has a Hardcover key (its readers' genres and moods fit "books like this"
+    better than a catalogue's subject headings), and from Open Library otherwise or when Hardcover has nothing."""
     for author in authors:
         docs = catalogues._get(SEARCH, {"author": author, "fields": FIELDS, "sort": "editions", "limit": 15}).get("docs") or []
         for doc in docs:
@@ -213,6 +284,16 @@ def candidates(authors, subjects):
     for subject in subjects:
         if useful >= SUBJECTS:
             break
+        if config is not None and (config.hardcover_key or "").strip():
+            try:
+                liked = _hardcover_subject(config, subject)
+            except catalogues.LookupError_:
+                liked = []  # Hardcover is out of reach or refused the key: Open Library is asked instead
+            if liked:
+                useful += 1
+                for title, author, year in liked:
+                    yield title, author, year, None, "Because you like " + subject
+                continue
         query = 'subject:"%s" first_publish_year:[%d TO %d] language:eng' % (subject.replace('"', ""), since, date.today().year + 1)
         docs = catalogues._get(SEARCH, {"q": query, "fields": FIELDS, "sort": "readinglog", "limit": 20}).get("docs") or []
         useful += bool(docs)
@@ -236,7 +317,7 @@ def refresh(hub, profile_id):
     skip = {row["book_key"] for row in con.execute(
         "SELECT book_key FROM recommendations WHERE profile_id=? AND dismissed=1", (profile_id,))} | mine["seen"]
     by_reason, taken = defaultdict(list), set()
-    for title, author, year, cover, reason in candidates(authors, subjects):
+    for title, author, year, cover, reason in candidates(authors, subjects, hub.config):
         if not title or not author or _disliked(author, mine["dislike"]):
             continue
         key = goodreads.key_for(hub, title, author, index=index)

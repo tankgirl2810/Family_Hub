@@ -14,8 +14,8 @@ profile keeps its own reading history, ratings and personal tags.
 | See films and TV, Downloads and the Watchlist | Yes | Yes | Yes | No |
 | Request films and TV shows ([guide 14](14-films-tv-and-the-vpn.md)) | Yes | If an admin ticks it | If an admin ticks it | No |
 | Admin dashboard, add and remove profiles | Yes | No | No | No |
-| Own "My books" list and devices | Yes | Yes | Yes | No |
-| Change someone else's My books, devices and reading status | Yes | No | No | No |
+| Own "My list" list and devices | Yes | Yes | Yes | No |
+| Change someone else's My list, devices and reading status | Yes | No | No | No |
 | Remove a film, show or book from the server | Yes | No | No | No |
 | Choose the look of the whole hub | Yes | No | No | No |
 | Hide or rename book file and community tags | Yes | No | No | No |

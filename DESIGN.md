@@ -62,6 +62,16 @@ typography:
     fontWeight: 600
     letterSpacing: "0.05em"
     fontVariation: "'wdth' 75"
+  small:
+    fontFamily: "Archivo, Helvetica Neue, Arial, sans-serif"
+    fontSize: "13px"
+    fontWeight: 400
+    lineHeight: 1.5
+  micro:
+    fontFamily: "Archivo, Arial Narrow, Helvetica Neue, sans-serif"
+    fontSize: "11px"
+    fontWeight: 600
+    letterSpacing: "0.05em"
   cover:
     fontFamily: "Georgia, Times New Roman, serif"
     fontSize: "18px"
@@ -203,8 +213,10 @@ A near-monochrome printed sheet, with a single violet stamp for action and full-
 - **Display** (400, clamp 30–50px, 1.05, width 125%): page titles, in sentence case. A small accent glyph follows each one.
 - **Headline** (400, clamp 22–34px, 1.3, width 112%): written-out moments such as the year recap, "This week at home" facts (22px) and the December invitation.
 - **Title** (600, 17px): section headings, set reversed in a solid ink label bar.
-- **Figure** (800, 46px, width 125%, tabular numbers): the big numbers on Dashboard tiles. Inside sentences, figures are bold and wide at the sentence's own size.
-- **Body** (400, 15px, 1.55): paragraphs capped at 70–80ch. Small text is 13px.
+- **Figure** (800, 46px, width 125%, tabular numbers): the big numbers on the admin tiles. A person's own Dashboard writes its figures into a sentence instead ("9 books so far this year…"): there, figures are bold (800) and wide at the sentence's own size, 18px.
+- **Body** (400, 15px, 1.55): paragraphs capped at 70–80ch.
+- **Small** (400, 13px): secondary lines, hints, card lines, chips and tag buttons.
+- **Micro** (600, 11px, condensed): format badges on covers, the "+3" beside a card's tags, table heads. Nothing is smaller.
 - **Label** (600, 12px, 0.05em, width 75%, UPPERCASE): navigation, tabs, table heads, format badges and jacket authors. Labels are never smaller than 11px.
 
 ### Named Rules
@@ -273,6 +285,17 @@ Plain and sure-footed: capsules, outlined in ink, words in ordinary case.
 - **Pressed:** solid ink fill with ground-coloured text, semi-bold. A "mine" tag has an accent border and text.
 - **Tabs and switches** (Covers | Shelf, Shelf | Chart, Books | Pages) use the same square ink-fill-when-pressed language, inside a `radiogroup`.
 
+### Choosing one of a few
+There are three controls for this, each with one job. Don't add a fourth.
+- **Tabs** (`.tabs`, a `radiogroup` or a `nav`): two to five choices that change what the page shows and are worth seeing all at once: Books | Graphic novels, Covers | Shelf, Shelf | Chart, Books | Pages. One tab stop; arrow keys move and choose.
+- **Menu** (`pick()`, the browser's own select with a small condensed label): choices that narrow or order a list and need not all be visible: Sort, Show, Progress, Year. Square, 36px (44px on phones).
+- **Chips** (`.chip`, `aria-pressed`): things that can each be on or off, or picked from a long set: tags, filters on the trend chart, favourite authors.
+
+### Search line (Library)
+- One row: the search box takes the room, then **Search** (primary) and **Tags and options** (secondary, with a chevron that turns when open).
+- Picking a tag, changing a term or removing one shows its books at once. Only words still in the box wait for Enter; the Search button is ringed in the accent while they do.
+- The count of books sits directly under the search with Sort, Show and Progress beside it, so the result of a search is never off-screen.
+
 ### Panels (sections)
 - **Corner style:** four 16px corner brackets in ink, no full border.
 - **Background:** Panel at 72% over the grid.
@@ -316,6 +339,16 @@ Plain and sure-footed: capsules, outlined in ink, words in ordinary case.
   - A 3px accent mark shows how far through a book being read you are.
   - Spines of read books are quieter: saturation 0.45, brightness 0.8.
 
+### Rating piles (signature)
+- On the Dashboard's taste section, a person's stars are five piles on one shelf line: a book lying flat for each one rated, the count and "4 stars" under each pile.
+- Books are ink blocks 9px tall at three slightly different widths, so a pile looks stacked by hand. A pile shows at most twelve, then "+n".
+
+### Forms that add things
+- Only what is needed is marked, by being the one field that complains: a missing title is said under its field in Danger red, with the cursor put there. Not in a toast.
+- A file to bring in is a capsule button that names the file ("Choose kindle-reading.json"), never a bare "Choose File".
+- Anything brought in from a file is counted and asked about before it is saved.
+- Removing something a person typed in waits a few seconds behind **Undo** in the notice, in place of an "are you sure".
+
 ### Ribbon bookmark (signature)
 - Shown on the book page's cover while you're reading the book.
 - An accent ribbon hangs from the top, its length set by your progress (scaled to the top 56% of the cover).
@@ -347,6 +380,8 @@ Plain and sure-footed: capsules, outlined in ink, words in ordinary case.
 - **Do** frame sections with corner brackets and a solid label bar, and use the one burst glyph outside Home.
 - **Do** make every control at least 44px tall on phones, and gate motion behind `prefers-reduced-motion: no-preference`.
 - **Do** say what is missing in plain words when a service isn't connected, with a dim not-set-up state rather than broken parts.
+- **Do** say where a book is in the same two phrases everywhere: "on the server" or "read elsewhere". The queue for a person's devices is "My list"; a book stopped for good is one they "gave up".
+- **Do** put the thing a page is for on its first screen: on the Library that is covers, on a phone too.
 
 ### Don't:
 - **Don't** add drop shadows or glows for depth. A picked thing is ringed or filled, not lifted.
@@ -354,4 +389,6 @@ Plain and sure-footed: capsules, outlined in ink, words in ordinary case.
 - **Don't** set buttons, headings or book titles in uppercase. Capitals are only for small condensed labels.
 - **Don't** greyscale or tint covers, except Blueprint's ink tint when a custom hue is set.
 - **Don't** shrink the household's own Home visual to a band; it leads at full width.
-- **Don't** round chips, fields, tabs or covers. Only actions (capsules), doors (arches) and dots are curved.
+- **Don't** round chips, fields, tabs, covers or spines. Only actions (capsules), doors (arches) and dots are curved.
+- **Don't** lead a person's own page with big-number tiles or bar lists. Write the figures into a sentence and show the books.
+- **Don't** put data entry on a page for looking. Adding a book has its own page.

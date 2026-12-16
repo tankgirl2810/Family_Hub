@@ -251,3 +251,44 @@ def test_a_title_with_by_or_in_is_found_as_a_title_and_the_library_can_show_only
     titles = lambda show: {book["title"] for book in client.get("/api/books?filter=" + show).get_json()["books"]}  # noqa: E731
     assert titles("kindle") == {"Stolen by an Alien"} and titles("dnf") == {"Desire in His Blood"}
     assert {"Stolen by an Alien", "Desire in His Blood"} <= titles("outside") and "Dracula" not in titles("outside")
+
+
+def test_kindle_books_get_a_cover_from_amazon_by_their_number_else_open_library(app, client, monkeypatch):
+    from bookhub import covers
+    login(client, "You")
+    picture = covers.title_cover("A cover", "Somebody")
+    asked = []
+    monkeypatch.setattr(covers, "amazon", lambda asin: asked.append(asin) or (picture if asin == "B0BN96R1M5" else None))
+    monkeypatch.setattr(covers, "options", lambda book: [{"url": "https://covers.openlibrary.org/b/id/1-L.jpg"}] if book["title"] == "Cranford" else [])
+    monkeypatch.setattr(covers, "fetch", lambda url: picture)
+    assert client.post("/api/me/outside", json={"title": "Desire in His Blood [Kindle]", "author": "Zoey Draven", "asin": "b0bn96r1m5"}).status_code == 200
+    client.post("/api/me/outside", json={"title": "Cranford", "author": "Elizabeth Gaskell", "kindle": True, "asin": "not one"})
+    client.post("/api/me/outside", json={"title": "Ruth", "author": "Elizabeth Gaskell", "kindle": True})
+    client.post("/api/me/outside", json={"title": "Sylvia's Lovers", "author": "Elizabeth Gaskell"})  # not a Kindle book: no cover looked for
+    with app.app_context():
+        assert app.hub.covers.find_kindle(limit=10) == 2
+        assert asked == ["B0BN96R1M5"]  # only a real Amazon number is asked about
+        assert app.hub.covers.find_kindle(limit=10) == 0  # Ruth has none: not asked again every minute
+    books = outside_books(client)
+    assert books["Desire in His Blood"]["has_cover"] and books["Cranford"]["has_cover"]
+    assert not books["Ruth"]["has_cover"] and not books["Sylvia's Lovers"]["has_cover"]
+    assert books["Desire in His Blood"]["asin"] == "B0BN96R1M5" and books["Cranford"]["asin"] == ""
+    shown = client.get("/api/covers/outside", query_string={"key": books["Desire in His Blood"]["key"]})
+    assert shown.status_code == 200 and shown.mimetype == "image/jpeg"
+    assert client.get("/api/covers/outside", query_string={"key": books["Ruth"]["key"]}).status_code == 404
+    # the number turns up later (typed on the edit form): Ruth is looked for again straight away
+    monkeypatch.setattr(covers, "amazon", lambda asin: picture)
+    client.post("/api/me/outside/edit", json={"book_key": books["Ruth"]["key"], "title": "Ruth", "author": "Elizabeth Gaskell",
+                                              "kindle": True, "asin": "B000000001"})
+    with app.app_context():
+        assert app.hub.covers.find_kindle(limit=10) == 1
+
+
+def test_a_kindle_file_joins_the_book_already_typed_in_and_leaves_not_finished_alone(app, client):
+    login(client, "You")
+    key = client.post("/api/me/outside", json={"title": "Desire in His Blood [Kindle]", "author": "Zoey Draven", "status": "dnf"}).get_json()["book_key"]
+    client.post("/api/me/kindle", json=export(("B0BN96R1M5", "Desire in His Blood (Brides of the Kylorr Book 1)", "Draven, Zoey:", "KINDLE_UNLIMITED", 2523)))
+    books = [book for book in client.get("/api/books?filter=kindle").get_json()["books"] if book["title"].startswith("Desire")]
+    assert [(book["key"], book["status"]) for book in books] == [(key, "dnf")]  # one entry, still given up on
+    with app.app_context():
+        assert kindle.asins(app.hub)[key] == "B0BN96R1M5"  # and the file brought its Amazon number

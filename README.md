@@ -35,12 +35,12 @@ own small database and backed up to a plain file every day.
 | Inbox | Drop in files, folders or archives; books are passed to the library and anything unusable is set aside with a reason |
 | Tags | Tags from the book file with the clutter removed, community tags from Open Library, Wikidata, Comic Vine (for comics) and shared tag packs, family tags, private personal tags; one search across all four; admins can hide or rename tags |
 | Ratings | 1 to 5 stars per profile, with the rest of the family's ratings shown, and the average from readers at large (Goodreads or Open Library) on every card |
-| Dashboard | Books and graphic novels read (counted apart), this month, pages, authors, a monthly trend you can filter by tag or author; an admin view of the library and family |
+| Dashboard | What you are reading, the year as a shelf of spines with its counts written out (any past year too), a monthly trend you can filter by tag or author, and your taste: how you rate, the tags and authors you rate best, and more books like them; an admin view of the library and family |
 | Recommendations | "Similar books" from shared tags and authors; unread library books ordered by what you have enjoyed; a weekly list of books the library lacks, with a button to find each one; manga and manhwa from AniList readers' recommendations |
 | Discover | Search your Prowlarr indexers, send a result to your torrent client, follow authors and tags |
 | Watchlist | Each person's list of authors, films and shows they are waiting for, checked every six hours; a film or show can be got by itself once it is announced. Guide 17 |
 | Connections | Enter and test every address, key and password (Prowlarr, qBittorrent, Radarr, Sonarr, Bazarr, Jellyfin, the VPN, mail, catalogues) under Admin → Hub → Connections; no file editing or restart. Guide 15 lists them all |
-| Devices | Each person lists their Kindles and reading apps and keeps a "My books" list; reading apps fetch it from a private catalogue, a Kindle is sent books by email, and admins can do it for someone else |
+| Devices | Each person lists their Kindles and reading apps and keeps a "My list" of chosen books; reading apps fetch it from a private catalogue, a Kindle is sent books by email, and admins can do it for someone else |
 | Sync | Reading position from Readest or KOReader arrives automatically; Kindle reading can be pulled from Hardcover |
 | Goodreads | Each person can link their Goodreads profile: read and currently-reading shelves and ratings come in, and books the family has only on Kindle are listed, anonymously, with a button to find the EPUB |
 | Passwords | The household's own password vault (Vaultwarden, used through the Bitwarden apps): an account each, a shared space for joint logins and cards, reached over Tailscale and never put on the internet. Optional. Guide 22 |
@@ -79,7 +79,7 @@ both, and how two people can work on the code together.
 6. [Your data and backups](docs/06-your-data-and-backups.md)
 7. [Sharing: GitHub, your settings and the setup file](docs/07-sharing-on-github.md)
 8. [Adding your own files and sorting the library](docs/08-adding-and-sorting-books.md)
-9. [Devices and "My books"](docs/09-devices-and-my-books.md)
+9. [Devices and "My list"](docs/09-devices-and-my-books.md)
 10. [Tags](docs/10-tags.md)
 11. [Goodreads and books that are only on Kindle](docs/11-goodreads.md)
 12. [What to read next](docs/12-what-to-read-next.md)
@@ -118,7 +118,7 @@ Being upfront, because this decides how much checking you should do:
 | Removing spare copies | Tested end to end against a real library manager working on a copy of that library: 47 sets removed or merged with no problems. **Not yet run on the live library**; that waits for the library manager's sign-in |
 | Password vault (Vaultwarden) | The Docker set-up is checked and the Passwords page and nightly copy have automated tests. **Not yet started on a real server**: the vault itself, Tailscale's https address and the apps on each device are untried |
 | Nightly copy to a second disk | Tested on the real stack against a scratch folder: 3 GB copied, the databases in the copy open cleanly, a second run copies only what changed |
-| Dashboard "My books" tab | Tested |
+| Dashboard "My list" tab | Tested |
 | Changing covers | Tested, including real covers fetched from Open Library |
 | Series by chapter | Tested against a real series server and one real reading site. Not tested on a real iPad or with a long series |
 | "Similar to what I've read" and weekly suggestions | Tested, including real lists from Open Library. How good the suggestions are has only been judged on the sample library |
@@ -126,7 +126,7 @@ Being upfront, because this decides how much checking you should do:
 | Device sync endpoint (KOReader protocol) | Protocol and book matching tested with simulated requests. **Not yet tested with a real Readest, KOReader or Kobo device** |
 | Community tags from catalogues | Open Library and Wikidata tested with real books. **Google Books and Comic Vine not yet tested with a real key** |
 | Goodreads shelves | Tested against a real public Goodreads profile, and with an export file made to Goodreads' column layout. **Not yet tested with an export file downloaded from Goodreads, or with a private profile** |
-| "My books", devices, Send to Kindle, the reading-app catalogue | Tested with a stand-in mail server and simulated catalogue requests. **Not yet tested with a real Kindle, Gmail account or Readest** |
+| "My list", devices, Send to Kindle, the reading-app catalogue | Tested with a stand-in mail server and simulated catalogue requests. **Not yet tested with a real Kindle, Gmail account or Readest** |
 | Book search and "send to client" | Tested against a stand-in for Prowlarr built from its published API. **Not yet tested against a real Prowlarr** |
 | Import of finished downloads | File copying tested. **Not yet tested with a real torrent client and Calibre-Web Automated** |
 | Docker setup (`docker-compose.yml`, `Dockerfile`) | Every container has run on the PC (Docker Desktop on Windows). **Not yet run on the Linux home server** |
