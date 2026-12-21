@@ -64,11 +64,13 @@ Things to know:
 - The list comes from Open Library. What is sent is an author's name or a
   subject, never who is asking.
 - With a Hardcover key (**Admin → Hub → Connections → Hardcover API key**),
-  the subject half of the list comes from Hardcover instead: popular books
-  its readers file under that genre, mood or tag. Only books that really
-  carry the word are kept. Without a key, or when Hardcover has nothing,
-  Open Library is asked as before. This part is experimental: it is written
-  from Hardcover's published notes and has not been tried with a real key.
+  the subject half of the list comes from Hardcover instead: the most read
+  books its readers file under that genre, mood or tag. A book is kept when
+  the word is among the first few it is filed under, it was first published
+  in the last 35 years, at least 20 Hardcover readers have it and they did
+  not rate it badly. A series is offered once, by its earliest volume found,
+  and an author twice at most. Without a key, or when Hardcover has
+  nothing, Open Library is asked as before.
 - It is switched off together with tag lookups: **Admin → Hub → Connections → Community tags from book catalogues → Look up tags for new
   books**.
 - Your list is yours. Nobody else sees it, admins included.

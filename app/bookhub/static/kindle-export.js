@@ -1,5 +1,5 @@
 // Family Hub: Kindle export. Run on your Kindle library page (read.amazon.com.au/kindle-library), signed in:
-// open the browser console (Ctrl+Shift+J in Chrome), paste all of this and press Enter. It saves
+// press the Family Hub bookmark, or open the browser console (Ctrl+Shift+J in Chrome), paste all of this and press Enter. It saves
 // kindle-reading.json; bring that file in under Dashboard, Kindle in Family Hub.
 //
 // It only reads. For each book it asks Amazon's web reader for the furthest place read (Amazon keeps that in
@@ -7,7 +7,20 @@
 // Amazon may count each book as looked at, which can change the order of your "Recent" list.
 (async () => {
   const PAGE = 50;
-  const say = (text) => console.log('%cFamily Hub%c ' + text, 'font-weight:bold', '');
+  // said in the console, and in a note at the top of the page for when this runs from a bookmark
+  let note = null;
+  const say = (text) => {
+    console.log('%cFamily Hub%c ' + text, 'font-weight:bold', '');
+    if (!document.body) return;
+    if (!note) {
+      note = document.createElement('div');
+      note.setAttribute('role', 'status');
+      Object.assign(note.style, { position: 'fixed', top: '12px', left: '50%', transform: 'translateX(-50%)', zIndex: '2147483647', maxWidth: '90vw',
+        padding: '10px 16px', background: '#1b1b1b', color: '#fff', font: '14px/1.4 system-ui, sans-serif', borderRadius: '6px', boxShadow: '0 2px 12px rgba(0,0,0,.4)' });
+      document.body.appendChild(note);
+    }
+    note.textContent = 'Family Hub: ' + text;
+  };
   if (!/read\.amazon\./.test(location.host)) { say('Run this on your Kindle library page: https://read.amazon.com.au/kindle-library'); return; }
 
   // 1. every book in the library, 50 at a time

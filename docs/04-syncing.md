@@ -137,8 +137,11 @@ the Library (it is on the Dashboard too). The page has three ways in:
   is kept, but left out of your reading counts.
 - **From Kindle.** A small script reads how far you are in each book from
   your Kindle library page and saves a file; bring that file in every week
-  or so. It needs a computer. Family Hub says how many books the file holds
-  and asks before saving anything.
+  or so. It needs a computer. Drag the **Family Hub: Kindle** button to your
+  bookmarks bar once, then press that bookmark on your Kindle library page
+  (not yet tried on Amazon's page; if it does nothing, the page also gives
+  the script to paste into the browser's console). Family Hub says how many
+  books the file holds and asks before saving anything.
 - **From a list.** A CSV file with a title for each book, such as the Kindle
   files in Amazon's "Request your data" download. It shows how many books
   it found before anything is saved, and leaves alone the ones you already

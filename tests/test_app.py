@@ -262,9 +262,21 @@ def test_suggestions_ask_hardcover_for_subjects_when_it_has_a_key(monkeypatch):
             return []
         if wanted == "Broken":
             raise recommend.catalogues.LookupError_("it refused the API key")
-        return [{"title": "The Night Circus", "author_names": ["Erin Morgenstern"], "release_year": 2011, "moods": ["Pining", "dark"]},
-                {"title": "Pine Trees of the World", "author_names": ["A. Forester"], "genres": ["Nature"]},  # matched "pining" loosely
-                {"title": "No author", "author_names": [], "tags": ["pining"]}]
+        if options.get("page", 1) > 1:
+            return []
+        book = {"release_year": 2011, "users_count": 500, "rating": 4.1, "moods": ["Pining", "dark"]}
+        return [dict(book, title="The Night Circus", author_names=["Erin Morgenstern"]),
+                dict(book, title="Pine Trees of the World", author_names=["A. Forester"], moods=[], genres=["Nature"]),  # matched loosely
+                dict(book, title="No author", author_names=[]),
+                dict(book, title="Othello", author_names=["William Shakespeare"], release_year=1603),  # too old
+                dict(book, title="Undated", author_names=["Nobody Knows"], release_year=None),
+                dict(book, title="Hardly Read", author_names=["A. Stranger"], users_count=3),
+                dict(book, title="Disliked", author_names=["B. Stranger"], rating=2.1),
+                dict(book, title="An Afterthought", author_names=["C. Stranger"], moods=["a", "b", "c", "d", "e", "f", "Pining"]),
+                dict(book, title="Saga, Vol. 3", author_names=["D. Writer"], series_names=["Saga"], featured_series_position=3),
+                dict(book, title="Saga, Vol. 1", author_names=["D. Writer"], series_names=["Saga"], featured_series_position=1),
+                dict(book, title="Second by her", author_names=["Erin Morgenstern"]),
+                dict(book, title="Third by her", author_names=["Erin Morgenstern"])]
 
     def open_library(url, params, headers=None):
         asked.append(("open library", params.get("q") or params.get("author")))
@@ -273,9 +285,11 @@ def test_suggestions_ask_hardcover_for_subjects_when_it_has_a_key(monkeypatch):
     monkeypatch.setattr(recommend.catalogues, "hardcover_search", hardcover)
     monkeypatch.setattr(recommend.catalogues, "_get", open_library)
     with_key, without = SimpleNamespace(hardcover_key="abc"), SimpleNamespace(hardcover_key="")
-    assert list(recommend.candidates([], ["Pining"], with_key)) == [
-        ("The Night Circus", "Erin Morgenstern", 2011, None, "Because you like Pining")]
-    assert asked == [("Pining", "genres,moods,tags")]
+    # most read first, as Hardcover sent them: no old, undated, unread or disliked books, the first volume of a
+    # series in place of a later one, and two books an author at most
+    assert [found[0] for found in recommend.candidates([], ["Pining"], with_key)] == ["The Night Circus", "Saga, Vol. 1", "Second by her"]
+    assert next(recommend.candidates([], ["Pining"], with_key)) == ("The Night Circus", "Erin Morgenstern", 2011, None, "Because you like Pining")
+    assert asked[0] == ("Pining", "genres,moods,tags") and all(source == "Pining" for source, _ in asked)
     for subject in ("Empty", "Broken"):  # nothing there, or out of reach: Open Library answers instead
         assert [found[0] for found in recommend.candidates([], [subject], with_key)] == ["From Open Library"]
     asked.clear()
@@ -300,6 +314,7 @@ def test_hardcover_search_sends_what_hardcover_insists_on(monkeypatch):
     config = SimpleNamespace(hardcover_key="abc")
     assert catalogues.hardcover_search(config, "Pining", fields="genres,moods,tags", weights="3,2,1") == [{"title": "Piranesi"}]
     assert sent[-1]["variables"]["typos"] == "0,0,0" and "typos: $typos" in sent[-1]["query"]
+    assert sent[-1]["variables"]["p"] == 1
     catalogues.hardcover_search(config, "Piranesi")
     assert "typos" not in sent[-1]["variables"] and "typos" not in sent[-1]["query"]
     answer = {"data": {"search": {"results": None, "error": "Number of values in `num_typos` does not match"}}}

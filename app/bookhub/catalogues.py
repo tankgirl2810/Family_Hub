@@ -532,7 +532,7 @@ class Catalogues:
 HARDCOVER = "https://api.hardcover.app/v1/graphql"
 
 
-def hardcover_search(config, wanted, per_page=5, fields=None, weights=None, sort=None):
+def hardcover_search(config, wanted, per_page=5, fields=None, weights=None, sort=None, page=1):
     """Hardcover's book search: the documents it found, best first. fields, weights and sort are its own search
     options (docs.hardcover.app, Searching): fields is which parts of a book are looked in, comma separated."""
     token = (config.hardcover_key or "").strip()
@@ -543,7 +543,7 @@ def hardcover_search(config, wanted, per_page=5, fields=None, weights=None, sort
     typos = ",".join("0" for _ in fields.split(",")) if fields else None
     extra = {"fields": fields, "weights": weights, "typos": typos, "sort": sort}
     extra = {name: value for name, value in extra.items() if value}
-    query = ("query($q: String!, $n: Int!%s) { search(query: $q, query_type: \"Book\", per_page: $n, page: 1%s) { results error } }"
+    query = ("query($q: String!, $n: Int!, $p: Int!%s) { search(query: $q, query_type: \"Book\", per_page: $n, page: $p%s) { results error } }"
              % ("".join(", $%s: String!" % name for name in extra), "".join(", %s: $%s" % (name, name) for name in extra)))
     now = time.monotonic()
     wait = _last_asked.get("hardcover", 0) + 1.5 - now
@@ -551,7 +551,7 @@ def hardcover_search(config, wanted, per_page=5, fields=None, weights=None, sort
         time.sleep(wait)
     _last_asked["hardcover"] = time.monotonic()
     try:
-        reply = requests.post(HARDCOVER, json={"query": query, "variables": dict(extra, q=wanted, n=per_page)},
+        reply = requests.post(HARDCOVER, json={"query": query, "variables": dict(extra, q=wanted, n=per_page, p=page)},
                               headers=dict(AGENT, authorization=token), timeout=TIMEOUT)
         if reply.status_code == 429:
             raise SlowDown("Hardcover asked us to slow down")
