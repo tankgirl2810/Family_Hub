@@ -534,14 +534,16 @@ HARDCOVER = "https://api.hardcover.app/v1/graphql"
 
 def hardcover_search(config, wanted, per_page=5, fields=None, weights=None, sort=None):
     """Hardcover's book search: the documents it found, best first. fields, weights and sort are its own search
-    options (docs.hardcover.app, Searching): fields is which parts of a book are looked in, comma separated.
-    EXPERIMENTAL: written from Hardcover's published API notes and not yet tried with a real key."""
+    options (docs.hardcover.app, Searching): fields is which parts of a book are looked in, comma separated."""
     token = (config.hardcover_key or "").strip()
     if not token.lower().startswith("bearer "):
         token = "Bearer " + token
-    extra = {"fields": fields, "weights": weights, "sort": sort}
+    # Hardcover wants a weight and a typo allowance for every field named, or it answers with an error and no books.
+    # No typos: these are searches for an exact genre or mood, not for a title someone may have misspelt.
+    typos = ",".join("0" for _ in fields.split(",")) if fields else None
+    extra = {"fields": fields, "weights": weights, "typos": typos, "sort": sort}
     extra = {name: value for name, value in extra.items() if value}
-    query = ("query($q: String!, $n: Int!%s) { search(query: $q, query_type: \"Book\", per_page: $n, page: 1%s) { results } }"
+    query = ("query($q: String!, $n: Int!%s) { search(query: $q, query_type: \"Book\", per_page: $n, page: 1%s) { results error } }"
              % ("".join(", $%s: String!" % name for name in extra), "".join(", %s: $%s" % (name, name) for name in extra)))
     now = time.monotonic()
     wait = _last_asked.get("hardcover", 0) + 1.5 - now
@@ -559,7 +561,10 @@ def hardcover_search(config, wanted, per_page=5, fields=None, weights=None, sort
         payload = reply.json()
     except (requests.RequestException, ValueError) as exc:
         raise LookupError_(str(exc))
-    results = ((payload.get("data") or {}).get("search") or {}).get("results") or {}
+    search = (payload.get("data") or {}).get("search") or {}
+    if search.get("error") or payload.get("errors"):
+        raise LookupError_("Hardcover did not accept the search: %s" % (search.get("error") or payload["errors"]))
+    results = search.get("results") or {}
     if not isinstance(results, dict):
         return []
     return [hit.get("document") or {} for hit in results.get("hits") or [] if isinstance(hit, dict)]
