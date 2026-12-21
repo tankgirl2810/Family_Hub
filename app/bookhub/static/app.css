@@ -855,10 +855,9 @@ dialog.ask .ask-remove { margin-right: auto; }
   .page-top > .btn { flex: none; }
 }
 
-/* Dashboard. The year in one sentence over its shelf: figures bold and wide, as the recap writes them. */
-.year-line { margin: 0 0 14px; font-size: 18px; line-height: 1.5; max-width: 70ch; text-wrap: pretty; }
+/* Dashboard. The ticked years in one sentence: figures bold and wide, as the recap writes them. */
+.year-line { margin: 0; font-size: 18px; line-height: 1.5; max-width: 70ch; text-wrap: pretty; }
 .year-line strong { font-weight: 800; font-stretch: 125%; font-variant-numeric: tabular-nums; }
-.ph .pick > .lab { display: none; }  /* the panel's heading already says "Your 2026" */
 /* Your taste: three plain columns in one section (no boxes inside the box), stacking on a phone. */
 .taste { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 28px 40px; align-items: start; }
 .taste h3 { margin: 0; }
@@ -947,4 +946,52 @@ button.spine { border: 0; font: inherit; color: inherit; cursor: pointer; }
 @media (max-width: 600px) {
   /* books show as you type and the keyboard's own Search key keeps the words, so the button gives its room to the box */
   .lib-search > .btn.pri { display: none; }
+}
+
+/* ---- Dashboard: reading by year. A table of the years (ticked to compare), then the ticked years month by month. ---- */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.gap16 { gap: 16px; }
+table.years { min-width: 0; font-variant-numeric: tabular-nums; }
+table.years th[scope="row"] { font-weight: 700; }
+table.years tbody tr.on > * { background: var(--panel2); }
+table.years tfoot > tr > * { border-bottom: 0; border-top: 1.5px solid var(--line2); font-weight: 700; }
+.year-tick { display: inline-flex; align-items: center; gap: 10px; min-height: 32px; cursor: pointer; }
+.year-tick input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+/* one strip a year: the year, then twelve columns on a scale every strip shares */
+.ystrips { display: grid; gap: 14px; }
+.ystrip { display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: end; gap: 12px; }
+.ystrip-year { font-weight: 800; font-stretch: 125%; font-variant-numeric: tabular-nums; padding-bottom: 2px; }
+.ystrip-months { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 6px; border-bottom: 1px solid var(--line2); }
+.ystrip-months .m { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; min-height: calc(var(--tall) + 20px); }
+.ystrip-months .m .num { font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums; }
+.ystrip-months .col { display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; width: 62%; max-width: 44px; }
+.ystrip-months .col > i { display: block; }
+.ystrip-months .e, .chart-key .sw.here { background: var(--accent); }
+.ystrip-months .k { background: repeating-linear-gradient(135deg, var(--accent2) 0 2px, transparent 2px 5px); border: 1px solid var(--accent2); }
+.ystrip-months .g, .chart-key .sw.graphic { background: transparent; border: 1.5px solid var(--ink); }
+.ystrip-months .m.ahead { opacity: .35; }
+.ystrip-names .ystrip-months { border-bottom: 0; }
+.ystrip-names span { text-align: center; font-size: 12px; color: var(--dim); }
+.ystrips > .ystrip-names { margin-top: -8px; }
+.recap-list { margin: 0; padding-left: 24px; display: grid; gap: 10px; }
+.recap-list li > * { display: block; }
+@media (max-width: 600px) {
+  .ystrip { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .ystrip-months { gap: 3px; }
+  .ystrip-months .col { width: 78%; }
+  .ystrip-months .m .num { font-size: 11px; }
+  .ystrip-names span { font-size: 11px; overflow: hidden; }
+  .ystrip-names .ystrip-year { display: none; }
+  table.years th, table.years td { padding: 10px 6px; }
+  .year-tick { min-height: 44px; }
+}
+/* the year table is a ledger, not a full-width grid: its columns sit close enough to read across */
+table.years { width: auto; min-width: min(100%, 560px); }
+table.years th, table.years td { padding-inline: 16px; }
+table.years th:first-child { padding-left: 10px; }
+@media (max-width: 600px) {
+  /* a phone shows the year table whole: the authors are in the sentence above it */
+  table.years { width: 100%; min-width: 0; }
+  table.years th, table.years td { padding-inline: 6px; }
+  table.years .wide-col, table.years .wide-only { display: none; }
 }

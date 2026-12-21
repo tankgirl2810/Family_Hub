@@ -25,7 +25,7 @@ own list: the books they want on their devices.
     Kindle (sent, sending, not sent, with the button that fits), and a
     **Take off my list** button.
 
-  What you are reading and have finished is on **Dashboard → My reading**.
+  What you have finished, year by year, is on **Dashboard → My reading**; what you are reading now is in the **Library** under **Progress → Reading**.
 
   **Refresh** at the top looks for new books and reading straight away and
   gets your series ready for your reading app.

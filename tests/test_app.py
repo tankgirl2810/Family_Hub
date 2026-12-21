@@ -249,6 +249,89 @@ def test_stats_for_another_year(client):
     assert client.get("/api/stats/me?year=3000").get_json()["year"] == now["year"]
 
 
+def test_reading_by_year(client):
+    """The Dashboard's table of years: everything finished, year by year and month by month, graphic novels apart,
+    and narrowed to one tag or author on request."""
+    login(client, "You")
+    for title, author, day, pages, stars in (("Kindred", "Octavia E. Butler", "2019-03-02", 287, 4),
+                                             ("Parable of the Sower", "Octavia E. Butler", "2019-03-20", 345, 5),
+                                             ("Piranesi", "Susanna Clarke", "2021-07-08", None, None)):
+        assert client.post("/api/me/outside", json={"title": title, "author": author, "finished": day, "pages": pages, "status": "finished",
+                                                     "rating": stars}).status_code == 200
+    comic = book_id(client, "Treasure Island")
+    assert client.post("/api/books/kind", json={"kind": "Graphic novel", "ids": [comic]}).status_code == 200
+    assert client.post("/api/books/%d/reading" % comic, json={"status": "finished"}).status_code == 200
+    data = client.get("/api/stats/me/years").get_json()
+    years = {entry["year"]: entry for entry in data["years"]}
+    assert [entry["year"] for entry in data["years"]] == sorted(years, reverse=True) and {2019, 2021, date.today().year} <= set(years)
+    then = years[2019]
+    assert (then["books"], then["outside"], then["library"], then["graphic"]) == (2, 2, 0, 0)
+    assert then["pages"] == 632 and then["pages_unknown"] == 0 and (then["rated"], then["stars"]) == (2, 9)
+    assert then["authors"] == [["Octavia E. Butler", 2]] and len(then["months"]) == 12
+    assert then["months"][2] == {"month": 3, "library": 0, "outside": 2, "graphic": 0, "pages": 632}
+    assert years[2021]["pages_unknown"] == 1 and years[2021]["rated"] == 0
+    now = years[date.today().year]
+    assert now["graphic"] >= 1 and now["books"] == now["library"] + now["outside"]  # a graphic novel volume is not a book
+    assert sum(month["graphic"] for month in now["months"]) == now["graphic"]
+    only = client.get("/api/stats/me/years?kind=author&value=Octavia%20E.%20Butler").get_json()
+    assert [(entry["year"], entry["books"]) for entry in only["years"]] == [(2019, 2)]
+    assert only["filters"] == data["filters"] and ["Octavia E. Butler", 2] in data["filters"]["authors"]  # what to narrow by never narrows
+    client.post("/api/logout")
+    assert client.get("/api/stats/me/years").status_code in (401, 403)
+
+
+def test_taste_profile_takes_in_graphic_novels(app, client, monkeypatch):
+    """The taste profile counts graphic novel volumes and the series followed by chapter, and can show the books
+    and the graphic novels each on their own."""
+    from bookhub import recommend
+    login(client, "You")
+    before = client.get("/api/me/taste").get_json()
+    assert before["scopes"]["books"]["titles"] == before["titles"] and before["scopes"]["graphic"]["titles"] == 0
+    comic = book_id(client, "Treasure Island")
+    client.post("/api/books/kind", json={"kind": "Graphic novel", "ids": [comic]})
+    client.post("/api/books/%d/rating" % comic, json={"rating": 5})
+    # a series followed chapter by chapter, read a good deal of and never rated: it counts, with the reading site's tags
+    monkeypatch.setattr(recommend, "_followed", lambda hub, profile_id, ratings: [
+        ("series:tower-of-tests", "S. I. U.", 1, ["Isekai", "Action"], "Tower of Tests")])
+    taste = client.get("/api/me/taste").get_json()
+    graphic, books = taste["scopes"]["graphic"], taste["scopes"]["books"]
+    assert graphic["titles"] == 2 and books["titles"] + graphic["titles"] == taste["titles"] and taste["followed"] == 1
+    assert graphic["ratings"] == {"count": 1, "average": 5.0, "spread": [0, 0, 0, 0, 1]}
+    assert "Tower of Tests" in [series["name"] for series in graphic["series"]] and books["series"] == []
+    assert {"S. I. U.", "Robert Louis Stevenson"} <= {author["name"] for author in graphic["authors"]}
+    assert "Robert Louis Stevenson" not in {author["name"] for author in books["authors"]}
+    # with no stars at all in a scope, what is read most stands in for what is rated best
+    monkeypatch.setattr(recommend, "_followed", lambda hub, profile_id, ratings: [
+        ("series:tower-of-tests", "S. I. U.", 1, ["Isekai", "Action"], "Tower of Tests")])
+    client.post("/api/books/%d/rating" % comic, json={"rating": 0})
+    unrated = client.get("/api/me/taste").get_json()["scopes"]["graphic"]
+    assert unrated["ratings"]["count"] == 0 and "isekai" in {like["tag"].lower() for like in unrated["likes"]}
+
+
+def test_a_book_the_library_has_under_another_name_is_not_suggested(app, client, monkeypatch):
+    """A catalogue's other titles for a book (its translations) are tried against the library and against what has
+    been read, so the Spanish name of a book on the server is not offered as a new one."""
+    from bookhub import recommend
+    login(client, "You")
+    for title in ("Persuasion", "Emma", "Little Women", "Dracula", "Wuthering Heights"):
+        client.post("/api/books/%d/rating" % book_id(client, title), json={"rating": 5})
+    client.post("/api/me/outside", json={"title": "My Fault", "author": "Mercedes Ron", "status": "finished"})
+    monkeypatch.setattr(recommend, "candidates", lambda authors, subjects, config=None: iter([
+        ("Orgullo y prejuicio", "Jane Austen", 1813, None, "More by Jane Austen", ("Pride and Prejudice", "Stolz und Vorurteil")),  # on the server
+        ("Culpa mía", "Mercedes Ron", 2017, None, "Because you like Romance", ("My Fault",)),                                    # read elsewhere
+        ("Lady Susan", "Jane Austen", 1871, None, "More by Jane Austen", ("Lady Susan (en français)",))]))
+    got = client.post("/api/recommendations/refresh").get_json()
+    assert [book["title"] for book in got["books"]] == ["Lady Susan"]
+
+
+def test_books_on_the_server_in_a_language_i_do_not_read_are_not_suggested():
+    from bookhub import recommend
+    books = [{"key": "a", "language": "eng"}, {"key": "b", "language": "eng"}, {"key": "c", "language": "fra"}, {"key": "d", "language": ""}]
+    assert recommend._languages_read(books, {"c"}) == {"fra"}                 # what I have opened says what I read
+    assert recommend._languages_read(books, {"d"}) == {"eng"}                 # nothing to go by: what most of the library is in
+    assert recommend._languages_read([{"key": "d", "language": ""}], set()) == set()  # the library does not say: nothing is held back
+
+
 def test_suggestions_ask_hardcover_for_subjects_when_it_has_a_key(monkeypatch):
     """With a Hardcover key, "because you like X" comes from Hardcover's genres and moods, and only from books
     that really carry the word; without one, or when Hardcover has nothing, Open Library is asked as before."""
@@ -265,7 +348,7 @@ def test_suggestions_ask_hardcover_for_subjects_when_it_has_a_key(monkeypatch):
         if options.get("page", 1) > 1:
             return []
         book = {"release_year": 2011, "users_count": 500, "rating": 4.1, "moods": ["Pining", "dark"]}
-        return [dict(book, title="The Night Circus", author_names=["Erin Morgenstern"]),
+        return [dict(book, title="The Night Circus", author_names=["Erin Morgenstern"], alternative_titles=["Le Cirque des rêves", "", 7]),
                 dict(book, title="Pine Trees of the World", author_names=["A. Forester"], moods=[], genres=["Nature"]),  # matched loosely
                 dict(book, title="No author", author_names=[]),
                 dict(book, title="Othello", author_names=["William Shakespeare"], release_year=1603),  # too old
@@ -288,7 +371,7 @@ def test_suggestions_ask_hardcover_for_subjects_when_it_has_a_key(monkeypatch):
     # most read first, as Hardcover sent them: no old, undated, unread or disliked books, the first volume of a
     # series in place of a later one, and two books an author at most
     assert [found[0] for found in recommend.candidates([], ["Pining"], with_key)] == ["The Night Circus", "Saga, Vol. 1", "Second by her"]
-    assert next(recommend.candidates([], ["Pining"], with_key)) == ("The Night Circus", "Erin Morgenstern", 2011, None, "Because you like Pining")
+    assert next(recommend.candidates([], ["Pining"], with_key)) == ("The Night Circus", "Erin Morgenstern", 2011, None, "Because you like Pining", ("Le Cirque des rêves",))
     assert asked[0] == ("Pining", "genres,moods,tags") and all(source == "Pining" for source, _ in asked)
     for subject in ("Empty", "Broken"):  # nothing there, or out of reach: Open Library answers instead
         assert [found[0] for found in recommend.candidates([], [subject], with_key)] == ["From Open Library"]

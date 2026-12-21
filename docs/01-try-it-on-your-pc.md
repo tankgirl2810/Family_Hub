@@ -26,7 +26,7 @@ Things worth trying:
 - Library → press **Tags and options**, beside **A tag you pick** choose **Must not have**, then click the tag
   `Slow burn` (under **All tags** if it is not shown). The books change straight away.
 - Open a book → add a family tag, add a personal tag, give it stars.
-- Dashboard → click a filter chip, then switch between Books and Pages.
+- Dashboard → tick and untick a year, pick a tag under **Count**, then switch between Books and Pages.
 - Admin → Books → **Back up now**, then **Download book data**.
 - Press your name at the top right, then **Sign out of You**, then open
   **Nan** using **Admin override**.

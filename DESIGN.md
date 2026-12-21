@@ -168,7 +168,7 @@ components:
 
 Family Hub is the household's yearly record of what it reads and watches, printed rather than rendered. Every page is one ink on one ground: a faint 24px grid with a heavier rule every 120px, a fine print grain, open sections marked only by four corner brackets, and solid label bars for headings. Against that plain sheet, the family's own things carry all the colour: covers, posters, jackets, spines and the one accent you act on.
 
-The mood is calm, printed and warm. The calm comes from restraint (one typeface, flat surfaces, square controls). The warmth comes from household objects standing in for generic UI: a shelf of the year's spines, a ribbon bookmark as long as your progress, the book page washed in its cover's colour, the year written out as sentences, an arched door for each person. When a new screen needs something visual, reach for an object the family would recognise from a real bookshelf before reaching for a chart or a tile.
+The mood is calm, printed and warm. The calm comes from restraint (one typeface, flat surfaces, square controls). The warmth comes from household objects standing in for generic UI: the Library's shelf of spines, a ribbon bookmark as long as your progress, the book page washed in its cover's colour, the year written out as sentences, an arched door for each person. When a new screen needs something visual, reach for an object the family would recognise from a real bookshelf before reaching for a chart or a tile. The one page that is for analysis, the Dashboard, is the exception: there the figures are shown as figures, in a table and a plain column chart.
 
 The household picks one look (Dark, Light, Paper or Blueprint, plus an accent hue), and the system must hold in all four. An admin may let each person show in their own colour; it is off by default.
 
@@ -283,11 +283,11 @@ Plain and sure-footed: capsules, outlined in ink, words in ordinary case.
 ### Chips and tabs
 - **Style:** square, with a 1px strong-rule border, transparent fill and 13.5px text. Heights are 36px, 30px (tags) and 28px (extra small).
 - **Pressed:** solid ink fill with ground-coloured text, semi-bold. A "mine" tag has an accent border and text.
-- **Tabs and switches** (Covers | Shelf, Shelf | Chart, Books | Pages) use the same square ink-fill-when-pressed language, inside a `radiogroup`.
+- **Tabs and switches** (Covers | Shelf, Books | Pages, Everything | Books | Graphic novels) use the same square ink-fill-when-pressed language, inside a `radiogroup`.
 
 ### Choosing one of a few
 There are three controls for this, each with one job. Don't add a fourth.
-- **Tabs** (`.tabs`, a `radiogroup` or a `nav`): two to five choices that change what the page shows and are worth seeing all at once: Books | Graphic novels, Covers | Shelf, Shelf | Chart, Books | Pages. One tab stop; arrow keys move and choose.
+- **Tabs** (`.tabs`, a `radiogroup` or a `nav`): two to five choices that change what the page shows and are worth seeing all at once: Books | Graphic novels, Covers | Shelf, Books | Pages. One tab stop; arrow keys move and choose.
 - **Menu** (`pick()`, the browser's own select with a small condensed label): choices that narrow or order a list and need not all be visible: Sort, Show, Progress, Year. Square, 36px (44px on phones).
 - **Chips** (`.chip`, `aria-pressed`): things that can each be on or off, or picked from a long set: tags, filters on the trend chart, favourite authors.
 
@@ -333,11 +333,16 @@ There are three controls for this, each with one job. Don't add a fourth.
 - Finished books on some shelves fade back (90% greyscale, 45% opacity).
 
 ### Spines and shelves (signature)
-- **Year shelf** (Dashboard) and **Library Shelf view:** books stand as spines in finishing or sort order, with bookends.
+- **Library Shelf view:** books stand as spines in sort order, with bookends. (The Dashboard no longer has a shelf: the person it is for wanted figures there.)
   - Thicker spines mean longer books.
   - Striped spines were read outside the family library.
   - A 3px accent mark shows how far through a book being read you are.
   - Spines of read books are quieter: saturation 0.45, brightness 0.8.
+
+### Year table and month strips (Dashboard)
+- **Year table** (`table.years`): one row a year, newest first, with a checkbox in front of the year. Books, graphic novels, pages, authors, average rating; a "Ticked years" foot row when more than one is ticked. Ticked rows sit on the raised panel colour. On a phone the Authors column is dropped so the table never scrolls sideways.
+- **Month strips** (`.ystrips`): one strip a ticked year, twelve columns each, every strip on the same scale so years can be compared by eye. Solid accent is a book on the server, hatching a book read elsewhere, an ink outline a graphic novel. Months still to come are faded. One strip is 132px tall, several are 76px each.
+- The figure over a column is 12px tabular; thousands of pages are written 2.3k.
 
 ### Rating piles (signature)
 - On the Dashboard's taste section, a person's stars are five piles on one shelf line: a book lying flat for each one rated, the count and "4 stars" under each pile.
@@ -376,7 +381,8 @@ There are three controls for this, each with one job. Don't add a fourth.
 ### Do:
 - **Do** take every colour from the scheme tokens (`--ink`, `--panel`, `--accent`, `--danger` and the rest) so a new screen works in Dark, Light, Paper and Blueprint, and with a custom hue.
 - **Do** keep covers, posters and photos in full colour, and keep everything around them in the one ink.
-- **Do** turn the family's data into household objects (a shelf, a spine, a ribbon, a sentence) before reaching for a chart or a big-number tile.
+- **Do** turn the family's data into household objects (a shelf, a spine, a ribbon, a sentence) before reaching for a chart or a big-number tile, everywhere but the Dashboard.
+- **Do** make the Dashboard analytical: a table of years ticked to compare, one strip of monthly columns a year on a shared scale, ranked lists with counts. It is about what has been read, never the book that is open now.
 - **Do** frame sections with corner brackets and a solid label bar, and use the one burst glyph outside Home.
 - **Do** make every control at least 44px tall on phones, and gate motion behind `prefers-reduced-motion: no-preference`.
 - **Do** say what is missing in plain words when a service isn't connected, with a dim not-set-up state rather than broken parts.
@@ -390,5 +396,6 @@ There are three controls for this, each with one job. Don't add a fourth.
 - **Don't** greyscale or tint covers, except Blueprint's ink tint when a custom hue is set.
 - **Don't** shrink the household's own Home visual to a band; it leads at full width.
 - **Don't** round chips, fields, tabs, covers or spines. Only actions (capsules), doors (arches) and dots are curved.
-- **Don't** lead a person's own page with big-number tiles or bar lists. Write the figures into a sentence and show the books.
+- **Don't** lead a person's own page with big-number tiles. Write the totals into one sentence, then show the table.
+- **Don't** put a shelf of spines, or what is being read now, on the Dashboard.
 - **Don't** put data entry on a page for looking. Adding a book has its own page.

@@ -10,15 +10,23 @@ needed.
 ## Your taste, on the Dashboard
 
 **Dashboard → My reading → Your taste** shows the picture Family Hub has of
-you, so the suggestions are not a mystery:
+you, so the suggestions are not a mystery. It is made from what you have
+finished or rated, and from the series you follow by chapter and have read a
+good deal of. A book you have open but have not finished does not count.
+With both books and graphic novels behind you, **Everything | Books |
+Graphic novels** shows your taste in each on its own.
 
 - **How you rate:** your stars as five piles of books, and your average.
 - **What you rate best:** the tags that mark the books you enjoyed, with the
   stars you gave them. A dot says where each tag comes from.
 - **Read, but rated lower:** tags on at least two books you rated, half a
   star or more under your own average.
+- **Series:** for graphic novels, the series you rate best.
 - **Authors:** the ones you rate best. **Make a favourite** counts an author
   as strongly as two five-star books and asks about them first.
+
+With no stars given yet, **What you read most** stands in for **What you
+rate best**.
 
 Under it, **More like what you like** has the first few books from both
 lists below. Only you see any of this.
@@ -52,6 +60,11 @@ not in the library:
 
 - more books by the authors you rate highest, and
 - well-liked books from the last 35 years on the subjects you rate highest.
+
+A book is left out when the library has it or you have read it under any of
+the names the catalogue knows it by, so the Spanish title of a book on the
+server is not offered as a new one. In the list from the library itself, a
+copy in a language you have not read is left out too.
 
 Each has a reason, **Find it** (fills in the book search; only for people
 who may find new books) and **Not for me** (the book is never suggested to
