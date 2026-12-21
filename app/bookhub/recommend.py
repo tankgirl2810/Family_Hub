@@ -255,17 +255,53 @@ def _english(doc):
     return not doc.get("language") or "eng" in doc["language"]
 
 
-def _hardcover_subject(config, subject):
-    """Well-read books Hardcover's readers file under this genre, mood or tag: [(title, author, year)].
-    Only books that really carry the word are kept, so a liking for "Pining" brings no books about pine trees."""
-    docs = catalogues.hardcover_search(config, subject, per_page=20, fields="genres,moods,tags", weights="3,2,1",
-                                       sort="_text_match:desc,users_count:desc")
-    found = []
-    for doc in docs:
-        filed = {str(word).lower() for name in ("genres", "moods", "tags") for word in (doc.get(name) or []) if isinstance(word, str)}
-        names = [name for name in (doc.get("author_names") or []) if isinstance(name, str)]
-        if subject.lower() in filed and doc.get("title") and names:
-            found.append((doc["title"], names[0], doc.get("release_year") if isinstance(doc.get("release_year"), int) else None))
+# What a Hardcover book needs before it is offered as "because you like X". Hardcover gives at most 25 books a page.
+HARDCOVER_PAGES, HARDCOVER_PAGE = 2, 25
+WELL_FILED = 6      # the word is among the first six genres, moods or tags readers gave it, not an afterthought
+WELL_READ = 20      # at least this many Hardcover readers have it, so a book nobody has heard of stays out
+WELL_LIKED = 3.4    # and, where it has a rating, readers did not dislike it
+PER_AUTHOR = 2
+
+
+def _hardcover_subject(config, subject, since=None):
+    """Books Hardcover's readers file under this genre, mood or tag, most read first: [(title, author, year)].
+    Kept: books that really carry the word and carry it prominently (so a liking for "Pining" brings no books
+    about pine trees), first published since `since` (the same rule Open Library's answers follow, so no
+    Othello for "Drama"), read by enough people, the first book of a series only, and two books an author at most."""
+    since = date.today().year - 35 if since is None else since
+    word, found, series_at, by_author = subject.lower(), [], {}, defaultdict(int)
+    for page in range(1, HARDCOVER_PAGES + 1):
+        docs = catalogues.hardcover_search(config, subject, per_page=HARDCOVER_PAGE, fields="genres,moods,tags",
+                                           weights="3,2,1", sort="users_count:desc", page=page)
+        for doc in docs:
+            filed = any(word in [str(given).lower() for given in (doc.get(name) or [])[:WELL_FILED] if isinstance(given, str)]
+                        for name in ("genres", "moods", "tags"))
+            names = [name for name in (doc.get("author_names") or []) if isinstance(name, str)]
+            year, readers, rating = doc.get("release_year"), doc.get("users_count"), doc.get("rating")
+            if not (filed and doc.get("title") and names and isinstance(year, int) and year >= since):
+                continue
+            if not isinstance(readers, int) or readers < WELL_READ:
+                continue
+            if isinstance(rating, (int, float)) and rating < WELL_LIKED:
+                continue
+            series = next((name.lower() for name in doc.get("series_names") or [] if isinstance(name, str) and name), None)
+            place = doc.get("featured_series_position")
+            place = place if isinstance(place, (int, float)) else 1e9
+            author, pick = names[0].lower(), (doc["title"], names[0], year)
+            if series in series_at:
+                # the series is on the list already: keep whichever volume comes first in it
+                at, kept_place = series_at[series]
+                if place < kept_place:
+                    found[at], series_at[series] = pick, (at, place)
+                continue
+            if by_author[author] >= PER_AUTHOR:
+                continue
+            if series:
+                series_at[series] = (len(found), place)
+            by_author[author] += 1
+            found.append(pick)
+        if len(docs) < HARDCOVER_PAGE:
+            break
     return found
 
 
@@ -286,7 +322,7 @@ def candidates(authors, subjects, config=None):
             break
         if config is not None and (config.hardcover_key or "").strip():
             try:
-                liked = _hardcover_subject(config, subject)
+                liked = _hardcover_subject(config, subject, since)
             except catalogues.LookupError_:
                 liked = []  # Hardcover is out of reach or refused the key: Open Library is asked instead
             if liked:

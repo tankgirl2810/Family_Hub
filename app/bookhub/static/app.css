@@ -918,3 +918,33 @@ dialog.ask .ask-remove { margin-right: auto; }
 /* A striped spine that opens its edit dialog is a button dressed as a spine. */
 button.spine { border: 0; font: inherit; color: inherit; cursor: pointer; }
 .lib-search .wide-only { margin-left: -4px; }  /* the button's gap is wider than the space between two words */
+
+/* ---- Library: search help by the box, the letter index, the Kindle bookmark ---- */
+.lib-search .btn.lib-help { min-width: var(--control-h, 42px); padding-inline: 0; justify-content: center; font-weight: 700; }
+.lib-search .btn.lib-help::after { content: none; }
+.lib-help-text { margin: 0; max-width: 75ch; }
+.lib-help-text[hidden] { display: none; }
+.lib-letters { display: flex; flex-wrap: wrap; gap: 2px 4px; }
+.lib-letters[hidden] { display: none; }
+.lib-letters button { min-width: 32px; min-height: 32px; padding: 0 4px; font-weight: 700; text-align: center; }
+.shelf > *, .yearshelf > .slot { scroll-margin-top: 16px; }
+.kd-mark { cursor: grab; }
+.kd-mark[hidden] { display: none; }
+@media (max-width: 600px) {
+  .lib-letters button { min-width: 40px; min-height: 40px; }
+}
+/* Option rows share one label column, so their controls start on the same line; Hidden is one row, its note under the box. */
+.lib-opt > .lab { flex: none; width: 128px; min-width: 0; }
+.lib-opt > .terms:empty { display: none; }
+.lib-opt > form.row { flex-wrap: nowrap; gap: 8px; min-width: 0; }
+.lib-opt > .small { flex-basis: 100%; margin-left: 138px; }
+@media (max-width: 600px) {
+  .lib-opt > .lab { width: 100%; }
+  .lib-opt > form.row { flex-wrap: wrap; }
+  .lib-opt > .small { margin-left: 0; }
+}
+.lib-opt > form.row .btn { flex: none; white-space: nowrap; }
+@media (max-width: 600px) {
+  /* books show as you type and the keyboard's own Search key keeps the words, so the button gives its room to the box */
+  .lib-search > .btn.pri { display: none; }
+}

@@ -2509,6 +2509,17 @@ function bookCard(book, onChange, opts) {
 // Comics gather by franchise (every Star Trek run together); other books by their series.
 // The Library's order: newest first, by title, or by the author's surname. A series card goes by its series name,
 // its first volume's author and its newest volume. Books with no proper author go last.
+// The letter a card is filed under in that order (as `ordered` sorts it); '#' for numbers and books with no author.
+const LETTERS_FROM = 60;
+function orderLetter(item, order) {
+  let text = (item.volumes ? item.series : item.title || '').replace(/^(the|a|an)\s+/i, '');
+  if (order === 'author') {
+    const author = ((item.volumes ? item.volumes[0].author : item.author) || '').split(/\s*(?:&|;| and )\s*/)[0].trim();
+    text = !author || /^unknown$/i.test(author) ? '' : (author.includes(',') ? author.split(',')[0] : author.split(/\s+/).pop()).replace(/[^\p{L}\p{N} ]+/gu, '');
+  }
+  const first = text.trim().charAt(0).normalize('NFD').charAt(0).toUpperCase();
+  return /\p{L}/u.test(first) ? first : '#';
+}
 function ordered(items, order) {
   const title = (item) => (item.volumes ? item.series : item.title || '').replace(/^(the|a|an)\s+/i, '').toLowerCase();
   const added = (item) => (item.volumes ? item.volumes.reduce((total, volume) => ((volume.added_at || '') > total ? volume.added_at : total), '') : item.added_at || item.added || '');
@@ -2737,6 +2748,16 @@ function termDots(term) {
     say: kinds.map((kind) => TERM_LABEL[kind]).join(' or ') };
 }
 
+// "/" jumps to the Library's search box, as it does on most sites, unless something is being typed already.
+document.addEventListener('keydown', (event) => {
+  if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
+  const at = document.activeElement;
+  if (at && (/^(input|textarea|select)$/i.test(at.tagName) || at.isContentEditable)) return;
+  const box = document.querySelector('.lib-search input[type="search"]');
+  if (!box || document.querySelector('dialog[open]')) return;
+  event.preventDefault();
+  box.focus(); box.select();
+});
 function pageLibrary(section) {
   const pid = appState.me && appState.me.id ? appState.me.id : 'guest';
   const remember = (key, value) => { try { localStorage.setItem('bookhub-' + key + '-' + pid, JSON.stringify(value)); } catch (err) { /* private browsing */ } };
@@ -2795,9 +2816,10 @@ function pageLibrary(section) {
   const bookKinds = () => appState.kinds.filter((kind) => kind !== GRAPHIC);
   let states = {};  // series on my list (lower-case name) -> where its book for the reading app stands
 
-  // Typed words wait for Enter or Search; picking a tag, changing a term or taking one away shows its books at once.
-  let ran = [];
-  const terms = () => ran;
+  // Books show as words are typed (after a short pause); Enter or Search keeps the words as a term. Picking a tag,
+  // changing a term or taking one away shows its books at once.
+  let ran = [], live = [], asked = 0;
+  const terms = () => ran.concat(live);
   const sent = (term) => ({ fields: term.fields, value: term.value, source: term.source, sign: term.sign, phrase: term.phrase });
 
   async function loadStates() {
@@ -2834,9 +2856,11 @@ function pageLibrary(section) {
     const kinds = kindsNow();
     const all = terms();
     const plain = asWords(all);
+    const turn = ++asked;
     const data = await api('GET', '/api/books?' + qs(Object.assign({ kinds: kinds.join(','), terms: JSON.stringify(all.map(sent)), feed: 1, filter: showNow(), status: statusNow() },
       plain ? { plain: JSON.stringify(plain.map(sent)) } : {})));
-    if (data.plain_used) {  // a title or author has those words: the terms on screen say what was looked for
+    if (turn !== asked) return;  // a newer search went out while this one was on its way: its answer is the one to show
+    if (data.plain_used && !live.length) {  // a title or author has those words: the terms on screen say what was looked for
       view.chips = plain; ran = plain.map((picked) => Object.assign({}, picked));
       drawChips(); reload();
     }
@@ -2853,6 +2877,7 @@ function pageLibrary(section) {
     picked = null;
     pickBtn.hidden = pickable.length < 2;
     drawShelf(shown);
+    drawLetters(shown);
     pickBtn.textContent = 'Pick one for me';
     pickNote.textContent = '';
     const stacks = shown.filter((item) => item.volumes || item.game_group).length;
@@ -2867,10 +2892,10 @@ function pageLibrary(section) {
       fill(count, all.length ? 'No book matches this search.' + (meant ? '' : ' Check the spelling, or take a term away.')
           : narrowed ? 'No books fit what is chosen under ' + [showNow() !== 'all' ? 'Show' : '', statusNow() !== 'any' ? 'Progress' : ''].filter(Boolean).join(' and ') + '.' : !appState.library_available ? '' : 'Nothing here yet.',
         all.length && meant ? el('button', { class: 'btn sm pri', type: 'button', text: 'Search for ' + meant + ' instead', onclick: () => {
-          view.chips = [{ fields: view.fields.slice(), value: meant, source: null, sign: '+', phrase: meant.includes(' ') }]; apply();
+          view.chips = [{ fields: view.fields.slice(), value: meant, source: null, sign: '+', phrase: meant.includes(' ') }]; emptyBox(); apply();
         } }) : null,
         all.length || narrowed ? el('button', { class: 'btn sm', type: 'button', text: all.length ? 'Clear the search' : 'Show everything', onclick: () => {
-          if (all.length) { view.chips = []; apply(); } else { remember('show', 'all'); remember('status', 'any'); draw(); }
+          if (all.length) { view.chips = []; emptyBox(); apply(); } else { remember('show', 'all'); remember('status', 'any'); draw(); }
         } }) : null);
     } else {
       count.textContent = plural(books, 'book') + (stacks ? ' · ' + plural(stacks, 'series',
@@ -2879,8 +2904,15 @@ function pageLibrary(section) {
     }
   }
   const searchBtn = el('button', { class: 'btn pri', type: 'button', text: 'Search', onclick: () => run() });
-  // Words typed but not yet searched for: point at the button (the dashed term under the box says "Enter to search").
-  const reload = () => searchBtn.classList.toggle('attn', !!view.draft.trim());
+  const reload = () => {};
+  const emptyBox = () => { view.draft = ''; box.value = ''; live = []; };
+  // What is being typed, looked for as it stands once the typing pauses. One letter is not worth a search.
+  const liveSearch = debounce(() => {
+    const next = view.draft.trim().length >= 2 ? parseSearch(view.draft, view.fields) : [];
+    if (JSON.stringify(next.map(sent)) === JSON.stringify(live.map(sent))) return;
+    live = next;
+    loadBooks().catch(oops);
+  }, 350);
   // The terms changed by a click: show their books straight away. What is being typed stays in the box.
   function apply() {
     ran = view.chips.map((picked) => Object.assign({}, picked));
@@ -2889,7 +2921,7 @@ function pageLibrary(section) {
   }
   function run() {
     const add = parseSearch(view.draft, view.fields);
-    view.draft = ''; box.value = '';
+    emptyBox();
     placeTags(add).then(() => {
       view.chips = view.chips.concat(add);
       ran = view.chips.map((picked) => Object.assign({}, picked));
@@ -2902,14 +2934,14 @@ function pageLibrary(section) {
     const { dots, say: where } = termDots(term);
     const say = (term.fields.length === 1 && term.fields[0] === 'tag' ? 'tag' : where) + ' "' + term.value + '"';
     return el('span', { class: 'term' + (term.draft ? ' draft' : '') + (term.sign === '-' ? ' minus' : ''), role: 'listitem',
-      title: term.draft ? 'Press Enter to search' : where + ': ' + term.value + ' (' + SIGN_SAY[term.sign] + ')' },
+      title: term.draft ? 'Being looked for as you type. Press Enter to keep it as a term' : where + ': ' + term.value + ' (' + SIGN_SAY[term.sign] + ')' },
       term.draft ? el('span', { class: 'sign', 'aria-hidden': 'true', text: SIGN_TEXT[term.sign] })
         : el('button', { class: 'sign', type: 'button', text: SIGN_TEXT[term.sign],
             'aria-label': say + ' ' + SIGN_SAY[term.sign] + '. Change it',
             onclick: () => { settle(term); term.sign = SIGN_NEXT[term.sign]; apply(); } }),
       term.fields.length === 1 && term.fields[0] === 'tag' ? dots : null,
       el('span', { class: 'val', text: term.phrase ? '"' + term.value + '"' : term.value }),
-      term.draft ? el('span', { class: 'small dim hint', text: 'Enter to search' })
+      term.draft ? el('span', { class: 'small dim hint', text: 'Enter to keep' })
         : el('button', { class: 'x', type: 'button', text: '×', 'aria-label': 'Take away ' + say, onclick: () => { settle(term); view.chips.splice(index, 1); apply(); } }));
   }
   function drawChips() {
@@ -2973,7 +3005,8 @@ function pageLibrary(section) {
 
   const box = el('input', { type: 'search', placeholder: 'Title, author or tag', 'aria-label': 'Search the library',
     'aria-describedby': 'search-help',
-    oninput: (event) => { view.draft = event.target.value; drawChips(); reload(); showSuggestions(); },
+    title: 'Press / anywhere on this page to type here',
+    oninput: (event) => { view.draft = event.target.value; drawChips(); reload(); showSuggestions(); liveSearch(); },
     onkeydown: (event) => { if (event.key === 'Enter') { event.preventDefault(); run(); } } });
 
   function draw() {
@@ -3016,9 +3049,12 @@ function pageLibrary(section) {
     el('details', { class: 'lib-more' }, el('summary', { text: 'Search options' }),
       el('div', { class: 'stack gap10' },
         el('div', { class: 'lib-opt' }, el('span', { class: 'lab', text: 'Look for words in' }), modes),
-        isGuest() ? null : hiddenFeedBox(() => loadBooks().catch(oops)),
-        el('p', { class: 'small dim', id: 'search-help',
-            text: 'Type a title or an author and press Enter. Words are looked for in titles and authors first. When typing: "by" an author, "in" a tag, + must match, - or "not" must not, OR for either, quotes keep words together, * for any ending. Click the sign in front of a term to switch it between +, − and "or".' }))));
+        isGuest() ? null : hiddenFeedBox(() => loadBooks().catch(oops)))));
+  // How to type a search: one press away from the box, not folded inside the options.
+  const helpBox = el('p', { class: 'small dim lib-help-text', id: 'search-help', hidden: true,
+    text: 'Type a title or an author: books show as you type, and Enter keeps the words as a term. Words are looked for in titles and authors first. When typing: "by" an author, "in" a tag, + must match, - or "not" must not, OR for either, quotes keep words together, * for any ending. Click the sign in front of a term to switch it between +, − and "or". Press / to jump to the box.' });
+  const helpBtn = el('button', { class: 'btn lib-help', type: 'button', 'aria-expanded': 'false', 'aria-controls': 'search-help', 'aria-label': 'How to search', title: 'How to search', text: '?',
+    onclick: () => { helpBox.hidden = !helpBox.hidden; helpBtn.setAttribute('aria-expanded', String(!helpBox.hidden)); } });
   const tagsToggle = el('button', { class: 'btn', type: 'button', 'aria-expanded': String(tagsOpen), 'aria-controls': 'lib-tags',
     'aria-label': 'Tags and options', onclick: () => {
       tagsOpen = !tagsOpen; remember('tags-open', tagsOpen);
@@ -3043,6 +3079,23 @@ function pageLibrary(section) {
     fill(shelfView, libraryShelf(items, recall('order', 'title'), () => loadBooks().catch(oops)),
       el('p', { class: 'small dim', text: 'Longer books stand thicker. Striped spines are not on the server. Quieter spines you have read.' }));
   }
+  // A long library sorted by title or author gets its letters above the books: press one to jump to it.
+  const letters = el('nav', { class: 'lib-letters', 'aria-label': 'Jump to a letter', hidden: true });
+  function drawLetters(shown) {
+    const order = recall('order', 'title');
+    const marks = [];  // [letter, the first card or spine filed under it]
+    if (order !== 'added' && shown.length >= LETTERS_FROM) {
+      if (viewMode === 'shelf') shelfView.querySelectorAll('.slot[data-letter]').forEach((slot) => marks.push([slot.dataset.letter, slot]));
+      else shown.forEach((item, index) => { const letter = orderLetter(item, order); if (!marks.some(([seen]) => seen === letter)) marks.push([letter, grid.children[index]]); });
+    }
+    letters.hidden = marks.length < 3;
+    fill(letters, ...(letters.hidden ? [] : marks.map(([letter, target]) => el('button', { class: 'linkish', type: 'button', text: letter,
+      'aria-label': letter === '#' ? 'Jump to the books filed under numbers or no name' : 'Jump to ' + letter, onclick: () => {
+        target.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+        const first = target.querySelector('a, button') || target;
+        first.focus({ preventScroll: true });
+      } }))));
+  }
   // Keyboard users jump past the search to the books (a button: a #link would change the page).
   Object.assign(grid, { id: 'lib-results', tabIndex: -1 });
   grid.setAttribute('aria-label', 'Books');
@@ -3053,9 +3106,9 @@ function pageLibrary(section) {
       isGuest() ? null : el('a', { class: 'btn', href: '#/add', text: 'Add a book' })),
     appState.library_available ? null : el('p', { class: 'bad', text: 'The book library could not be found. Check the CALIBRE_LIBRARY folder in the settings.' }),
     el('div', { class: 'lib-bar' }, sectionRow, tabRow, gamesLink),
-    el('div', { class: 'lib-search', role: 'search' }, box, searchBtn, tagsToggle),
-    chipsRow, tagsBox,
-    seriesBox, el('div', { class: 'lib-count' }, count, el('div', { class: 'row gap8 lib-view' }, pickBtn, viewSwitch), picksToggle, picks), pickNote, grid, shelfView);
+    el('div', { class: 'lib-search', role: 'search' }, box, searchBtn, tagsToggle, helpBtn),
+    helpBox, chipsRow, tagsBox,
+    seriesBox, el('div', { class: 'lib-count' }, count, el('div', { class: 'row gap8 lib-view' }, pickBtn, viewSwitch), picksToggle, picks), pickNote, letters, grid, shelfView);
   draw();
   loadStates().then(() => loadBooks()).catch(() => { /* the badges are a nicety */ });
 }
@@ -3797,7 +3850,7 @@ async function pageBook(id) {
         const result = await api('POST', '/api/books/' + id + '/lookup');
         if (result.added) toast(plural(result.added, 'tag') + ' from ' + result.sources.join(' and ') + '.');
         else if (result.failed.length) toast(result.failed.join(' and ') + ' could not be reached. Try again later.', true);
-        else toast('The catalogues do not know this book under this title and author. Fixing its details in Calibre-Web usually helps.', false, 9000);
+        else toast('The catalogues do not know this book under this title and author. ' + (isAdmin() ? 'Fixing its details in Calibre-Web usually helps.' : 'Whoever looks after the library can fix its details.'), false, 9000);
         again();
       } catch (err) { oops(err); look.disabled = false; look.textContent = 'Look up tags'; }
     } });
@@ -4092,7 +4145,7 @@ function libraryShelf(items, order, onChange) {
       : item.editable && onChange ? el('button', { class: 'spine away' + (finished ? ' read' : ''), type: 'button', style: look, title: label + '. Edit or remove',
           'aria-label': label + '. Edit or remove', onclick: () => editOutside(item, onChange) }, kids)
       : el('span', { class: 'spine away' + (finished ? ' read' : ''), role: 'img', tabindex: '0', style: look, title: label, 'aria-label': label }, kids);
-    return el('span', { role: 'listitem', class: 'slot' }, bookend, spine);
+    return el('span', Object.assign({ role: 'listitem', class: 'slot' }, bookend && order !== 'added' ? { 'data-letter': here } : {}), bookend, spine);
   });
   return books.length ? el('div', { class: 'yearshelf', role: 'list', 'aria-label': 'The books, as spines on a shelf' }, slots)
     : el('p', { class: 'small dim', text: 'No books to stand on the shelf here.' });
@@ -4526,11 +4579,19 @@ function kindlePanel() {
       toast('Copied. Paste it into the console on your Kindle library page.');
     } catch (err) { window.open('/static/kindle-export.js', '_blank', 'noopener'); }
   } });
+  // A bookmark that holds the whole script: dragged to the bookmarks bar once, pressed on the Kindle library page after
+  // that. (The script cannot be fetched from here by Amazon's page, so the bookmark carries it.) Pressed here, it explains.
+  const marker = el('a', { class: 'btn sm kd-mark', href: '#', draggable: 'true', text: 'Family Hub: Kindle', title: 'Drag this to your bookmarks bar',
+    onclick: (event) => { event.preventDefault(); toast('Drag this button up to your bookmarks bar, then press it on your Kindle library page.', false, 7000); } });
+  fetch('/static/kindle-export.js').then((reply) => (reply.ok ? reply.text() : Promise.reject())).then((text) => { marker.href = 'javascript:' + encodeURIComponent(text); })
+    .catch(() => { marker.hidden = true; });
   const steps = el('ol', { class: 'kd-steps small' },
-    el('li', {}, copy, ' (or ', el('a', { href: '/static/kindle-export.js', target: '_blank', rel: 'noopener', text: 'open it' }), ').'),
+    el('li', {}, 'Once: drag this button up to your browser\'s bookmarks bar (Ctrl+Shift+B shows the bar). ', marker),
     el('li', {}, 'Open ', el('a', { href: 'https://read.amazon.com.au/kindle-library', target: '_blank', rel: 'noopener', text: 'your Kindle library' }),
-      ' and sign in. Open the browser\'s console (Ctrl+Shift+J in Chrome), paste the script and press Enter. It saves a file called kindle-reading.json.'),
-    el('li', {}, 'Bring that file in: ', pickFile));
+      ', sign in, and press the bookmark. A note at the top of the page counts the books; it saves a file called kindle-reading.json.'),
+    el('li', {}, 'Bring that file in: ', pickFile),
+    el('li', { class: 'dim kd-other' }, 'If the bookmark does nothing (some browsers stop it on Amazon\'s pages): ', copy,
+      ', open the console on the Kindle library page (Ctrl+Shift+J in Chrome), paste it and press Enter.'));
   function bookLine(book) {
     const status = book.status === 'finished' ? 'Finished' + (book.finished ? ' ' + niceDate(book.finished) : '')
       : book.status === 'reading' ? 'Reading' : 'Not started';

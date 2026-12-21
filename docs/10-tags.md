@@ -12,10 +12,15 @@ by any of them (see "Searching the library" below).
 
 ## Searching the library
 
-Type a title, an author or a tag in the box and press **Enter** (or
-**Search**). What you typed becomes terms, shown as chips under the box.
+Type a title, an author or a tag in the box. The matching books show as
+you type, after a short pause. Press **Enter** (or **Search**) to keep what
+you typed as terms, shown as chips under the box, and type some more.
 Picking a tag, changing a term's sign or taking a term away shows the
-matching books straight away; only words still in the box wait for **Enter**.
+matching books straight away. Press **/** anywhere on the page to jump to
+the box, and **?** beside it for how to type a search.
+
+A long library sorted by title or author has a row of letters above the
+books: press one to jump to it.
 
 Under the search, beside the number of books, are three menus: **Sort**,
 **Show** (every book, the ones on the server, the ones read elsewhere, the
