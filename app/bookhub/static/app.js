@@ -4061,35 +4061,6 @@ function tile(label, num, note, empty) {
     el('div', { class: 'small dim', text: empty }));
   return el('div', { class: 'tile cut' }, el('div', { class: 'lab', text: label }), el('div', { class: 'num glow', text: num }), el('div', { class: 'small dim', text: note || '' }));
 }
-// The year as a shelf: one spine per finished book, left to right in the order they were finished, a month's
-// bookend between months. Thicker spines for longer books; books read elsewhere carry the trend chart's stripes.
-function yearShelf(stats) {
-  const books = stats.shelf || [];
-  const longest = Math.max(1, ...books.map((book) => book.pages || 0));
-  let month = 0;
-  const slots = books.map((book) => {
-    // a month's bookend travels with its first book, so a row never ends on a bookend with nothing after it
-    const finished = Number((book.finished || '').slice(5, 7));
-    const bookend = finished && finished !== month ? el('span', { class: 'bookend', 'aria-hidden': 'true', text: MONTHS[finished - 1] }) : null;
-    if (bookend) month = finished;
-    // 24 to 56 pixels across (24 is the smallest a finger or pointer target should be), by page count against the
-    // year's longest; an unknown length stands in the middle
-    const width = book.pages ? Math.round(24 + 32 * Math.sqrt(book.pages / longest)) : 32;
-    const label = book.title + (book.author ? ', ' + book.author : '') + (book.finished && book.finished.length === 10 ? ', finished ' + niceDate(book.finished) : '')
-      + (book.in_library ? '' : ', read elsewhere');
-    const look = '--cv:' + coverColor(book.title) + ';--w:' + width + 'px;--h:' + (100 + (titleHash(book.title) % 33)) + 'px';
-    const spine = [el('span', { class: 'spine-t', text: book.title })];
-    return el('span', { role: 'listitem', class: 'slot' }, bookend, book.id
-      ? el('a', { class: 'spine', href: '#/book/' + book.id, style: look, title: label, 'aria-label': label }, spine)
-      : el('span', { class: 'spine away', role: 'img', tabindex: '0', style: look, title: label, 'aria-label': label }, spine));
-  });
-  return el('div', { class: 'stack gap10' },
-    books.length ? el('div', { class: 'yearshelf', role: 'list', 'aria-label': 'Books finished in ' + stats.year + ', in order' },
-      slots)
-      : el('p', { class: 'small dim', text: 'Nothing on the shelf yet. Each book you finish this year stands here, in the order you finished them.' }),
-    books.length ? el('p', { class: 'small dim', text: 'Longer books stand thicker. Striped spines were read elsewhere.' }) : null);
-}
-
 // The year written out: the recap page (Dashboard, "Your year so far", and in December "Your <year> in books").
 // Sentences, not a wall of numbers: what was read, the longest, the most-read author, how the year began and where it is.
 function pageRecap(base) {
@@ -4112,7 +4083,10 @@ function pageRecap(base) {
   setMain(back('#/dashboard', 'Back to my reading'),
     pageHead(december ? 'Your ' + base.year + ' in books' : 'Your ' + base.year + ' so far'),
     el('section', { class: 'recap' }, lines),
-    books.length ? el('section', { class: 'panel cut' }, head('The shelf'), yearShelf(base)) : null);
+    books.length ? el('section', { class: 'panel cut' }, head('The books, in the order you finished them'),
+      el('ol', { class: 'recap-list' }, books.map((book) => el('li', {},
+        book.id ? el('a', { class: 'ink', href: '#/book/' + book.id, text: book.title }) : el('span', { text: book.title }),
+        el('span', { class: 'small dim', text: [book.author, book.finished && book.finished.length === 10 ? niceDate(book.finished) : '', book.in_library ? '' : 'read elsewhere'].filter(Boolean).join(' · ') }))))) : null);
 }
 
 // The Library as a shelf: one spine per book (a series stands as one spine with its volume count), in the Library's
@@ -4151,52 +4125,146 @@ function libraryShelf(items, order, onChange) {
     : el('p', { class: 'small dim', text: 'No books to stand on the shelf here.' });
 }
 
-// The year on the Dashboard: one panel, the shelf by default and the month-by-month chart a switch away (remembered).
-// The year in one sentence, where a row of big-number tiles used to be: the figures are bold, the rest is words.
-function yearLine(base) {
+// Reading by year (Dashboard): every year this person has finished anything in, as a table. The ticked years are
+// summed in one sentence, drawn month by month on one scale (a strip a year, so years can be compared), and
+// their most-read kinds of book and authors listed. only: a year from the address, ticked alone.
+function yearsPanel(only) {
+  const pid = appState.me && appState.me.id ? appState.me.id : 'guest';
+  const keep = (name, value) => { try { localStorage.setItem('bookhub-years-' + name + '-' + pid, JSON.stringify(value)); } catch (err) { /* private browsing */ } };
+  const kept = (name, fallback) => { try { const value = JSON.parse(localStorage.getItem('bookhub-years-' + name + '-' + pid)); return value === null ? fallback : value; } catch (err) { return fallback; } };
+  const view = { ticked: null, metric: kept('metric', 'books') === 'pages' ? 'pages' : 'books', kind: '', value: '' };
+  const thisYear = new Date().getFullYear(), thisMonth = new Date().getMonth() + 1;
+  const body = el('div', { class: 'stack gap16' }, el('p', { class: 'small dim', role: 'status', text: 'Loading…' }));
+  const measure = el('div', { class: 'tabs sm', role: 'radiogroup', 'aria-label': 'Draw the months in' });
+  const narrow = el('select', { 'aria-label': 'Count only', onchange: (event) => {
+    const [kind, ...rest] = event.target.value.split(':');
+    view.kind = kind; view.value = rest.join(':');
+    load().catch(oops);
+  } });
+  const box = el('section', { class: 'panel cut stack', 'aria-label': 'Reading by year' },
+    head('Reading by year', el('label', { class: 'pick' }, el('span', { class: 'lab', text: 'Count' }), narrow), measure), body);
   const big = (text) => el('strong', { text });
-  const thisYear = base.year === new Date().getFullYear();
-  if (!base.read_year) return el('p', { class: 'year-line dim', text: thisYear ? 'Nothing finished yet this year. Each book you finish stands on the shelf below.' : 'Nothing finished in ' + base.year + '.' });
-  const elsewhere = base.read_books - base.books_library;
-  return el('p', { class: 'year-line' },
-    big(plural(base.read_books, 'book')), thisYear ? ' so far this year' : ' in ' + base.year,
-    !base.read_books ? '' : base.books_library && elsewhere ? ': ' + base.books_library + ' on the server, ' + elsewhere + ' read elsewhere'
-      : base.read_books > 1 ? (elsewhere ? ', all read elsewhere' : ', all on the server') : (elsewhere ? ', read elsewhere' : ', on the server'), '. ',
-    base.read_graphic ? [big(plural(base.read_graphic, 'graphic novel volume')), ' across ' + plural(base.graphic_series, 'series', 'series') + '. '] : null,
-    base.pages_year ? [big(base.pages_year.toLocaleString() + ' pages'), base.pages_unknown ? ' (' + plural(base.pages_unknown, 'book') + ' without a page count)' : '', ', '] : null,
-    big(plural(base.authors_year, 'author')),
-    thisYear ? [', and ', big(plural(base.read_month, 'book')), ' this month.'] : '.');
-}
-function yearPanel(base, trend, onYear) {
-  let mode = 'shelf';
-  try { mode = localStorage.getItem('bookhub-year-view') || 'shelf'; } catch (err) { /* private browsing */ }
-  const shelf = yearShelf(base);
-  const box = el('div', {});
-  const view = el('div', { class: 'tabs sm', role: 'radiogroup', 'aria-label': 'Show the year as' });
-  const draw = () => {
-    fill(view, ...[['shelf', 'Shelf'], ['chart', 'Chart']].map(([key, label]) => el('button', { type: 'button', role: 'radio', 'aria-checked': String(mode === key), text: label,
-      onclick: () => { mode = key; try { localStorage.setItem('bookhub-year-view', key); } catch (err) { /* private browsing */ } draw(); } })));
-    roving(view);
-    fill(box, mode === 'chart' ? trend : shelf);
+  const short = (number) => (number >= 10000 ? Math.round(number / 1000) + 'k' : number >= 1000 ? (number / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(number));
+  const yearsSaid = (list) => {
+    const up = list.slice().sort((left, right) => left - right);
+    if (up.length === 1) return 'in ' + up[0];
+    if (up.length === 2) return 'in ' + up[0] + ' and ' + up[1];
+    return up[up.length - 1] - up[0] === up.length - 1 ? 'from ' + up[0] + ' to ' + up[up.length - 1] : 'across ' + up.length + ' years';
   };
-  draw();
-  const years = base.years || [base.year];
-  return el('section', { class: 'panel cut' },
-    head('Your ' + base.year,
-      years.length > 1 ? pick('Year', years.map((year) => [String(year), String(year)]), String(base.year), (year) => onYear(Number(year))) : null,
-      view, base.year === new Date().getFullYear() && new Date().getMonth() !== 11 ? el('a', { class: 'btn sm', href: '#/dashboard/recap', text: 'Your year, written out' }) : null),
-    yearLine(base), box);
+  const drawMeasure = () => { fill(measure, ...[['books', 'Books'], ['pages', 'Pages']].map(([key, label]) => el('button', { type: 'button', role: 'radio',
+    'aria-checked': String(view.metric === key), text: label, onclick: () => { view.metric = key; keep('metric', key); drawMeasure(); draw(); measure.querySelector('[aria-checked="true"]').focus(); } }))); roving(measure); };
+  let data = null;
+  function draw() {
+    const years = data.years;
+    const narrowed = view.kind ? (view.kind === 'author' ? ' by ' : ' tagged ') + view.value : '';
+    if (!years.length) {
+      fill(body, el('p', { class: 'dim measure', text: view.kind ? 'Nothing finished' + narrowed + ' yet.'
+        : 'Nothing finished yet. Each book you finish is counted here, year by year and month by month.' }),
+        view.kind ? null : el('p', { class: 'small' }, 'Read something on Kindle or on paper already? ', el('a', { href: '#/add', text: 'Add a book' }), '.'));
+      return;
+    }
+    const have = years.map((entry) => entry.year);
+    if (!view.ticked) view.ticked = only && have.includes(only) ? [only] : kept('ticked', []).filter((year) => have.includes(year));
+    view.ticked = view.ticked.filter((year) => have.includes(year));
+    if (!view.ticked.length) view.ticked = have.slice(0, 3);
+    const chosen = years.filter((entry) => view.ticked.includes(entry.year));
+    const sum = (name) => chosen.reduce((total, entry) => total + entry[name], 0);
+    const authors = new Set(chosen.flatMap((entry) => entry.authors.map(([name]) => name)));
+    const rated = sum('rated'), stars = rated ? (sum('stars') / rated).toFixed(1) : '';
+    const anyGraphic = years.some((entry) => entry.graphic);
+    const books = sum('books'), graphic = sum('graphic'), pages = sum('pages'), unknown = sum('pages_unknown');
+    const line = el('p', { class: 'year-line' },
+      big(plural(books, 'book')), narrowed, graphic ? [' and ', big(plural(graphic, 'graphic novel volume'))] : null, ' ' + yearsSaid(view.ticked) + '. ',
+      pages ? [big(pages.toLocaleString() + ' pages'), unknown ? ' (' + plural(unknown, 'title') + ' without a page count)' : '', ', '] : null,
+      big(plural(authors.size, 'author')), rated ? [', rated ', big(stars + ' stars'), ' on average.'] : '.');
+    const tick = (year) => el('input', { type: 'checkbox', checked: view.ticked.includes(year), onchange: (event) => {
+      view.ticked = event.target.checked ? view.ticked.concat(year) : view.ticked.filter((other) => other !== year);
+      if (!view.ticked.length) { view.ticked = [year]; toast('Keep at least one year ticked.'); }
+      keep('ticked', view.ticked);
+      draw();
+      body.querySelector('input[data-year="' + year + '"]')?.focus();
+    }, 'data-year': year });
+    const cells = (entry, authorCount) => [
+      el('td', { class: 'num', text: entry.books.toLocaleString() }),
+      anyGraphic ? el('td', { class: 'num', text: entry.graphic ? entry.graphic.toLocaleString() : '' }) : null,
+      el('td', { class: 'num', text: entry.pages ? entry.pages.toLocaleString() : '' }),
+      el('td', { class: 'num wide-col', text: authorCount }),
+      el('td', { class: 'num', text: entry.rated ? (entry.stars / entry.rated).toFixed(1) : '' })];
+    const table = el('div', { class: 'scroll' }, el('table', { class: 'years' },
+      el('caption', { class: 'sr-only', text: 'What you finished each year. Tick the years to compare below.' }),
+      el('thead', {}, el('tr', {}, el('th', { scope: 'col', text: 'Year' }), el('th', { class: 'num', scope: 'col', text: 'Books' }),
+        anyGraphic ? el('th', { class: 'num', scope: 'col', text: 'Graphic novels' }) : null, el('th', { class: 'num', scope: 'col', text: 'Pages' }),
+        el('th', { class: 'num wide-col', scope: 'col', text: 'Authors' }), el('th', { class: 'num', scope: 'col' }, el('span', { class: 'wide-only', text: 'Average ' }), 'rating'))),
+      el('tbody', {}, years.map((entry) => el('tr', { class: view.ticked.includes(entry.year) ? 'on' : '' },
+        el('th', { scope: 'row' }, el('label', { class: 'year-tick' }, tick(entry.year), el('span', { text: entry.year }))), cells(entry, entry.authors.length)))),
+      chosen.length > 1 ? el('tfoot', {}, el('tr', {}, el('th', { scope: 'row', text: 'Ticked years' }),
+        cells({ books, graphic, pages, rated, stars: sum('stars') }, authors.size))) : null));
+    // the months: one strip a ticked year, newest first, every strip on the same scale
+    const amount = (month) => (view.metric === 'pages' ? month.pages : month.library + month.outside + month.graphic);
+    const top = Math.max(1, ...chosen.flatMap((entry) => entry.months.map(amount)));
+    const tall = chosen.length === 1 ? 132 : 76;
+    const strip = (entry) => el('div', { class: 'ystrip' },
+      el('div', { class: 'ystrip-year', text: entry.year }),
+      el('div', { class: 'ystrip-months', style: '--tall:' + tall + 'px' }, entry.months.map((month) => {
+        const total = month.library + month.outside + month.graphic, value = amount(month);
+        const ahead = entry.year === thisYear && month.month > thisMonth;
+        const unit = total ? (tall * value / top) / total : 0;
+        const said = MONTHS[month.month - 1] + ' ' + entry.year + ': ' + (ahead ? 'still to come' : [plural(month.library + month.outside, 'book'),
+          month.graphic ? plural(month.graphic, 'graphic novel volume') : '', month.pages ? month.pages.toLocaleString() + ' pages' : ''].filter(Boolean).join(', '));
+        return el('div', { class: 'm' + (ahead ? ' ahead' : ''), role: 'img', 'aria-label': said, title: said },
+          el('span', { class: 'num', text: value ? short(value) : '' }),
+          el('span', { class: 'col' }, [['g', month.graphic], ['k', month.outside], ['e', month.library]].map(([cls, count]) =>
+            (count ? el('i', { class: cls, style: 'height:' + Math.max(2, Math.round(count * unit)) + 'px' }) : null))));
+      })));
+    const key = el('div', { class: 'row chart-key small' }, el('span', { class: 'key' }, el('i', { class: 'sw here' }), 'Books on the server'),
+      el('span', { class: 'key' }, el('i', { class: 'sw away' }), 'Books read elsewhere'),
+      anyGraphic ? el('span', { class: 'key' }, el('i', { class: 'sw graphic' }), 'Graphic novels') : null);
+    // most read in the ticked years: what the suggestions do not show (they go by what is rated best)
+    const tags = new Map(), sorts = {}, byAuthor = new Map();
+    chosen.forEach((entry) => {
+      entry.tags.forEach(([tag, sort, count]) => { tags.set(tag, (tags.get(tag) || 0) + count); sorts[tag] = sort; });
+      entry.authors.forEach(([name, count]) => byAuthor.set(name, (byAuthor.get(name) || 0) + count));
+    });
+    const most = (map) => [...map.entries()].sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0])).slice(0, 6);
+    const ranked = (rows, dot) => (rows.length ? el('div', { class: 'list' }, rows.map(([name, count]) => el('div', { class: 'row between' },
+      el('span', {}, dot ? [el('span', { class: 'dot', 'data-k': sorts[name], 'aria-hidden': 'true' }), ' '] : null, name),
+      el('span', { class: 'small dim', text: plural(count, 'title') })))) : el('p', { class: 'small dim', text: 'Nothing to count yet.' }));
+    fill(body, line, table,
+      el('div', { class: 'stack gap10' }, el('div', { class: 'row between' }, el('h3', { text: 'Month by month' }), key),
+        el('div', { class: 'ystrips' }, chosen.map(strip),
+          el('div', { class: 'ystrip ystrip-names', 'aria-hidden': 'true' }, el('div', { class: 'ystrip-year' }), el('div', { class: 'ystrip-months' }, MONTHS.map((name) => el('span', { text: name })))))),
+      el('div', { class: 'taste' },
+        el('div', { class: 'stack gap10' }, el('h3', { text: 'Most read ' + yearsSaid(view.ticked) }), ranked(most(tags), true)),
+        el('div', { class: 'stack gap10' }, el('h3', { text: 'Authors most read' }), ranked(most(byAuthor), false))),
+      data.undated ? el('p', { class: 'small dim', text: plural(data.undated, 'finished book') + ' with no day finished ' + (data.undated === 1 ? 'is' : 'are') + ' in no year. Give ' + (data.undated === 1 ? 'it' : 'them') + ' a day under Edit on the Library card.' }) : null,
+      years.some((entry) => entry.year === thisYear) && !view.kind ? el('p', { class: 'small' }, el('a', { href: '#/dashboard/recap', text: 'Your ' + thisYear + ', written out' })) : null);
+  }
+  async function load() {
+    data = await api('GET', '/api/stats/me/years' + (view.kind ? '?' + qs({ kind: view.kind, value: view.value }) : ''));
+    if (!view.kind) {  // what there is to narrow by comes with the first, unnarrowed answer
+      fill(narrow, el('option', { value: '', text: 'Everything' }),
+        data.filters.tags.length ? el('optgroup', { label: 'Only one kind of book' }, data.filters.tags.map(([tag, sort]) => el('option', { value: ({ epub: 'genre' }[sort] || sort) + ':' + tag, text: tag }))) : null,
+        data.filters.authors.length ? el('optgroup', { label: 'Only one author' }, data.filters.authors.map(([name]) => el('option', { value: 'author:' + name, text: name }))) : null);
+      narrow.value = '';
+      narrow.closest('.pick').hidden = !data.years.length;
+      measure.hidden = !data.years.length;
+    }
+    draw();
+  }
+  drawMeasure();
+  load().catch((err) => { if (!(err instanceof Stale)) fill(body, el('p', { class: 'small bad', text: err.message })); });
+  return box;
 }
 
 // Your taste (Dashboard): how the stars spread, the tags and authors rated best, the ones read but rated lower.
-// The same picture of a person the suggestions are made from (recommend.py), shown to them.
+// The same picture of a person the suggestions are made from (recommend.py), shown to them: everything together,
+// or the books and the graphic novels (volumes, and series followed by chapter) each on their own.
 function tastePanel() {
   const box = el('section', { class: 'panel cut stack', 'aria-label': 'Your taste' }, head('Your taste'), el('p', { class: 'small dim', role: 'status', text: 'Loading…' }));
+  let scope = 'all';
+  try { scope = localStorage.getItem('bookhub-taste-scope') || 'all'; } catch (err) { /* private browsing */ }
+  const UNIT = { all: ['title', 'titles'], books: ['book', 'books'], graphic: ['graphic novel', 'graphic novels'] };
   const stars = (average) => (average === null ? '' : average.toFixed(1) + ' stars');
-  const over = (row) => (row.average === null ? plural(row.books, 'book') + ', not rated' : stars(row.average) + ' over ' + plural(row.books, 'book'));
-  const tagRow = (row) => el('div', { class: 'row between' },
-    el('span', {}, el('span', { class: 'dot', 'data-k': row.kind, 'aria-hidden': 'true' }), ' ', row.tag),
-    el('span', { class: 'small dim', text: over(row) }));
   async function load() {
     const taste = await api('GET', '/api/me/taste');
     if (!taste.ready) {
@@ -4204,10 +4272,17 @@ function tastePanel() {
         text: 'Finish or rate ' + plural(taste.need - taste.have, 'more book') + ' and this shows what you like: how you rate, the kinds of book and the authors you rate best, and more books like them. You have ' + taste.have + ' so far.' }));
       return;
     }
-    const rated = taste.ratings;
-    const most = Math.max(1, ...rated.spread);
-    // each rated book is one book lying on a pile, a pile for each number of stars
-    const piles = el('div', { class: 'piles', role: 'img', 'aria-label': rated.spread.map((count, index) => plural(index + 1, 'star') + ': ' + plural(count, 'book')).join(', ') },
+    const both = taste.scopes.books.titles > 0 && taste.scopes.graphic.titles > 0;
+    if (!both || !UNIT[scope]) scope = 'all';
+    const seen = scope === 'all' ? taste : taste.scopes[scope];
+    const [one, many] = UNIT[!both && taste.scopes.graphic.titles ? 'graphic' : !both ? 'books' : scope];
+    const over = (row) => (row.average === null ? plural(row.books, one, many) + ', not rated' : stars(row.average) + ' over ' + plural(row.books, one, many));
+    const tagRow = (row) => el('div', { class: 'row between' },
+      el('span', {}, el('span', { class: 'dot', 'data-k': row.kind, 'aria-hidden': 'true' }), ' ', row.tag),
+      el('span', { class: 'small dim', text: over(row) }));
+    const rated = seen.ratings;
+    // each rated title is one book lying on a pile, a pile for each number of stars
+    const piles = el('div', { class: 'piles', role: 'img', 'aria-label': rated.spread.map((count, index) => plural(index + 1, 'star') + ': ' + plural(count, one, many)).join(', ') },
       rated.spread.map((count, index) => el('div', { class: 'pile' },
         el('div', { class: 'pile-books' }, Array.from({ length: Math.min(count, 12) }, () => el('i', {})), count > 12 ? el('span', { class: 'small dim', text: '+' + (count - 12) }) : null),
         el('strong', { text: count }), el('span', { class: 'lab', text: plural(index + 1, 'star').replace(/^\d+ /, (index + 1) + ' ') }))));
@@ -4215,18 +4290,29 @@ function tastePanel() {
       toast(how === 'like' ? name + ' is a favourite: suggested first from now on.' : name + ' is no longer a favourite.');
       return load();
     }).catch(oops);
-    fill(box, head('Your taste', el('span', { class: 'small dim', text: 'From everything you have read and rated' }), el('a', { class: 'btn sm', href: '#/discover', text: 'Find more in Discover' })),
+    const scopes = el('div', { class: 'tabs sm', role: 'radiogroup', 'aria-label': 'Your taste in' });
+    fill(scopes, ...[['all', 'Everything'], ['books', 'Books'], ['graphic', 'Graphic novels']].map(([key, label]) => el('button', { type: 'button', role: 'radio',
+      'aria-checked': String(scope === key), text: label, onclick: () => {
+        scope = key; try { localStorage.setItem('bookhub-taste-scope', key); } catch (err) { /* private browsing */ }
+        load().then(() => box.querySelector('[role="radiogroup"] [aria-checked="true"]')?.focus()).catch(oops);
+      } })));
+    roving(scopes);
+    fill(box, head('Your taste', both ? scopes : null, el('a', { class: 'btn sm', href: '#/discover', text: 'Find more in Discover' })),
+      el('p', { class: 'small dim measure', text: 'From ' + plural(seen.titles, one, many) + ' you have finished or rated' + (scope !== 'books' && taste.followed ? ', with ' + plural(taste.followed, 'series', 'series') + ' you follow by chapter' : '') + '. What you have open but not finished does not count.' }),
       el('div', { class: 'taste' },
         el('div', { class: 'stack gap10' }, el('h3', { text: 'How you rate' }),
-          rated.count ? el('p', { class: 'measure' }, 'You have rated ', el('strong', { text: plural(rated.count, 'book') }), ', ', el('strong', { text: stars(rated.average) }), ' on average.')
+          rated.count ? el('p', { class: 'measure' }, 'You have rated ', el('strong', { text: plural(rated.count, one, many) }), ', ', el('strong', { text: stars(rated.average) }), ' on average.')
             : el('p', { class: 'small dim', text: 'No stars given yet. Rate a book on its page.' }),
-          rated.count ? piles : null, most > 12 ? null : null),
-        el('div', { class: 'stack gap10' }, el('h3', { text: 'What you rate best' }),
-          taste.likes.length ? el('div', { class: 'list' }, taste.likes.map(tagRow)) : el('p', { class: 'small dim', text: 'Nothing stands out yet. Tags on the books you rate fill this in.' }),
-          taste.cooler.length ? [el('h3', { text: 'Read, but rated lower' }), el('div', { class: 'list' }, taste.cooler.map(tagRow))] : null),
-        el('div', { class: 'stack gap10' }, el('h3', { text: 'Authors' }),
-          taste.authors.length ? el('p', { class: 'small dim', text: 'A favourite counts for more, and their other books are suggested first.' }) : null,
-          taste.authors.length ? el('div', { class: 'list' }, taste.authors.map((author) => el('div', { class: 'row between' },
+          rated.count ? piles : null),
+        el('div', { class: 'stack gap10' }, el('h3', { text: rated.count ? 'What you rate best' : 'What you read most' }),
+          seen.likes.length ? el('div', { class: 'list' }, seen.likes.map(tagRow)) : el('p', { class: 'small dim', text: 'Nothing stands out yet. Tags on what you rate fill this in.' }),
+          seen.cooler.length ? [el('h3', { text: 'Read, but rated lower' }), el('div', { class: 'list' }, seen.cooler.map(tagRow))] : null),
+        el('div', { class: 'stack gap10' },
+          scope !== 'books' && seen.series.length ? [el('h3', { text: 'Series' }), el('div', { class: 'list' }, seen.series.map((series) => el('div', { class: 'row between' },
+            el('span', { text: series.name }), el('span', { class: 'small dim', text: series.rating ? plural(series.rating, 'star') : 'Not rated' }))))] : null,
+          el('h3', { text: 'Authors' }),
+          seen.authors.length ? el('p', { class: 'small dim', text: 'A favourite counts for more, and their other books are suggested first.' }) : null,
+          seen.authors.length ? el('div', { class: 'list' }, seen.authors.map((author) => el('div', { class: 'row between' },
             el('span', { class: 'stack gap4' }, el('span', { text: author.name }), el('span', { class: 'small dim', text: over(author) })),
             el('button', { class: 'chip xs', type: 'button', 'aria-pressed': String(author.liked), 'aria-label': (author.liked ? 'Stop counting ' : 'Count ') + author.name + ' as a favourite',
               text: author.liked ? 'Favourite' : 'Make a favourite', onclick: () => setAuthor(author.name, author.liked ? 'none' : 'like') }))))
@@ -4269,75 +4355,19 @@ function readNextPanel() {
 
 function titleHash(title) { let hash = 7; for (const char of title || '') hash = (hash * 33 + char.charCodeAt(0)) >>> 0; return hash; }
 
+// Dashboard, My reading: what has been read (by year, month and kind), what this person likes, and what to read
+// next from that. Nothing here is about the book that is open now: that is the Library's and the reading app's job.
 async function pageDashboard(sub, year) {
-  const view = { kind: '', value: '', metric: 'books' };
   if (/^\d{4}$/.test(sub || '')) { year = sub; sub = ''; }
   year = Number(year) || null;
-  const base = await api('GET', '/api/stats/me' + (year ? '?' + qs({ year }) : ''));
-  if (sub === 'recap') { nameThePage('Your year'); return pageRecap(base); }
-  const trend = el('div', { class: 'stack' });
-  const chips = [{ kind: '', value: '', label: 'All books', src: '' }];
-  base.top.epub.slice(0, 3).forEach(([tag]) => chips.push({ kind: 'genre', value: tag, label: tag, src: 'Genre' }));
-  base.top.community.slice(0, 3).forEach(([tag]) => chips.push({ kind: 'community', value: tag, label: tag, src: 'Community' }));
-  base.top.family.slice(0, 2).forEach(([tag]) => chips.push({ kind: 'family', value: tag, label: tag, src: 'Family' }));
-  base.top.mine.slice(0, 2).forEach(([tag]) => chips.push({ kind: 'mine', value: tag, label: tag, src: 'Mine' }));
-  base.authors.slice(0, 3).forEach(([author]) => chips.push({ kind: 'author', value: author, label: author, src: 'Author' }));
-
-  const measure = el('div', { class: 'tabs sm', role: 'radiogroup', 'aria-label': 'Count the year in' });
-  async function drawTrend() {
-    fill(measure, ...[['books', 'Books'], ['pages', 'Pages']].map(([key, label]) => el('button', { type: 'button', role: 'radio', 'aria-checked': String(view.metric === key),
-      text: label, onclick: () => { view.metric = key; drawTrend().then(() => measure.querySelector('[aria-checked="true"]').focus()).catch(oops); } })));
-    roving(measure);
-    const stats = view.kind ? await api('GET', '/api/stats/me?' + qs({ kind: view.kind, value: view.value, year: year || '' })) : base;
-    const pages = view.metric === 'pages';
-    const max = Math.max(1, ...stats.months.map((month) => (pages ? month.pages : month.library + month.outside)));
-    const totalPages = stats.months.reduce((total, month) => total + month.pages, 0);
-    // The chart starts at the first month anything was read, not with a row of empty months.
-    const first = stats.months.findIndex((month) => month.library + month.outside + month.pages > 0);
-    const months = first < 0 ? [] : stats.months.slice(first);
-    fill(trend,
-      measure,
-      el('div', { class: 'row', role: 'group', 'aria-label': 'Filter the trend' }, el('span', { class: 'lab', text: 'Filter by' }),
-        chips.filter((chip, index) => view.more || index < 5 || (view.kind === chip.kind && view.value === chip.value)).map((chip) => el('button', { class: 'chip', type: 'button',
-            'aria-pressed': String(view.kind === chip.kind && view.value === chip.value),
-            onclick: () => { view.kind = chip.kind; view.value = chip.value; drawTrend().catch(oops); } },
-          el('strong', { text: chip.label }), chip.src ? el('span', { class: 'src', text: chip.src }) : null)),
-        chips.length > 5 ? el('button', { class: 'linkish', type: 'button', 'aria-expanded': String(!!view.more), text: view.more ? 'Fewer' : 'More (' + (chips.length - 5) + ')',
-          onclick: () => { view.more = !view.more; drawTrend().catch(oops); } }) : null),
-      el('strong', { role: 'status', text: plural(stats.filtered_total,
-          'book') + (view.kind ? (view.kind === 'author' ? ' by ' : ' tagged ') + view.value : ' read') + ' in ' + stats.year + (totalPages ? ' · ' + totalPages.toLocaleString() + ' pages' : '') }),
-      el('div', { class: 'row chart-key' }, el('span', { class: 'key' }, el('i', { class: 'sw here' }), 'On the server'),
-        el('span', { class: 'key' }, el('i', { class: 'sw away' }), 'Read elsewhere (Kindle, paper and others)')),
-      months.length ? monthChart(months.map((month) => ({ month: month.month, value: pages ? month.pages.toLocaleString() : month.library + month.outside, scale: pages ? month.pages : undefined,
-        pages: month.pages, series: [['e', month.library], ['k', month.outside]] })),
-            (month) => MONTHS[month.month - 1] + ': ' + plural(month.series[0][1] + month.series[1][1], 'book') + ', ' + month.pages + ' pages')
-        : el('p', { class: 'small dim', text: 'Nothing finished yet in ' + stats.year + (view.kind ? ' with this filter.' : '. Finished books appear here month by month.') }));
-  }
-
-  const readingNow = el('section', { class: 'panel cut' }, head('Reading now'),
-    base.reading_now.length ? el('div', { class: 'list' }, base.reading_now.map((book) => el('div', { class: 'stack gap6' },
-      el('div', { class: 'row' }, book.id ? el('a', { href: '#/book/' + book.id, class: 'fs-lg strong',
-          text: book.title }) : el('strong', { class: 'fs-lg', text: book.title }),
-        el('span', { class: 'tag', text: book.in_library ? 'On the server' : 'Elsewhere' }),
-        book.in_library ? null : el('button', { class: 'linkish', type: 'button', text: 'Update', 'aria-label': 'Update ' + book.title + ': how far, or finished',
-          onclick: () => editByKey(book.book_key, () => pageDashboard(undefined, year).catch(oops)) })),
-      el('span', { class: 'small dim', text: book.author }),
-      book.in_library || book.percent ? bar(book.percent, Math.round(book.percent) + ' percent read') : null,
-      el('span', { class: 'small dim',
-          text: (book.in_library || book.percent ? Math.round(book.percent) + '% · ' : 'Started ' + niceDate(book.started) + ' · no page reported yet · ') + (book.device ? 'last read on ' + book.device + ' · ' : '') + 'updated ' + ago(book.updated).toLowerCase() }))))
-      : el('p', { class: 'small dim', text: 'Nothing on the go right now.' }));
-
+  if (sub === 'recap') { nameThePage('Your year'); return pageRecap(await api('GET', '/api/stats/me')); }
   setMain(
-    pageHead('My reading', 'What you are reading, your year on a shelf, and what you like.'),
+    pageHead('My reading', 'What you have read, year by year, what you like, and what to read next.'),
     dashTabs('me', () => pageDashboard(undefined, year)),
-    readingNow,
-    new Date().getMonth() === 11 && base.shelf.length && base.year === new Date().getFullYear() ? el('a', { class: 'panel cut recap-call', href: '#/dashboard/recap' },
-      el('strong', { text: 'Your ' + base.year + ' in books is ready' }), el('span', { class: 'small dim', text: plural(base.read_year, 'book') + ', written out ›' })) : null,
-    yearPanel(base, trend, (picked) => { location.hash = picked === new Date().getFullYear() ? '#/dashboard' : '#/dashboard/' + picked; }),
+    yearsPanel(year),
     tastePanel(),
     readNextPanel(),
     el('p', { class: 'small dim' }, 'Read something on Kindle or on paper? ', el('a', { href: '#/add', text: 'Add a book' }), '.'));
-  await drawTrend();
 }
 
 // ------------------------------------------------- books the server has no file for

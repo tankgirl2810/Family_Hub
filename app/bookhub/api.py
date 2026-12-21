@@ -2033,6 +2033,13 @@ def stats_me(who):
     return jsonify(stats)
 
 
+@bp.get("/stats/me/years")
+@profile_only
+def stats_me_years(who):
+    """Everything this person has finished, year by year, for the Dashboard; ?kind=&value= narrows it to a tag or an author."""
+    return jsonify(hub().reading_years(who["id"], request.args.get("kind"), request.args.get("value")))
+
+
 @bp.get("/stats/admin")
 @admin_only
 def stats_admin(who):

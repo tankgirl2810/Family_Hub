@@ -468,6 +468,73 @@ class Hub:
                       for item in reversed(finished)],
         }
 
+    def reading_years(self, profile_id, kind=None, value=None):
+        """Everything this person has finished, year by year (Dashboard), newest year first.
+
+        {"years": [{"year", "books", "library", "outside", "graphic", "pages", "pages_unknown", "rated", "stars",
+                    "authors": [[name, books]], "tags": [[tag, sort of tag, books]], "months": [12 x {"month", "library",
+                    "outside", "graphic", "pages"}]}],
+         "filters": {"tags": [[tag, sort of tag, books]], "authors": [[name, books]]}, "undated": books with no day}
+
+        books are the ones that are not graphic novels: library (on the server) plus outside (read elsewhere).
+        graphic counts volumes. kind and value narrow every figure to one tag or author; "filters" never narrows,
+        since it is what there is to narrow by."""
+        index = self.tag_index(profile_id)
+        keys = self.library.keys()
+        kind_of = self.kind_index()
+        ratings = {row["book_key"]: row["rating"] for row in self.con().execute(
+            "SELECT book_key, rating FROM ratings WHERE profile_id=?", (profile_id,))}
+        years, undated = {}, 0
+        all_tags, tag_sort, all_authors = Counter(), {}, Counter()
+
+        def blank(year):
+            return {"year": year, "books": 0, "library": 0, "outside": 0, "graphic": 0, "pages": 0, "pages_unknown": 0,
+                    "rated": 0, "stars": 0, "authors": Counter(), "tags": Counter(),
+                    "months": [{"month": month, "library": 0, "outside": 0, "graphic": 0, "pages": 0} for month in range(1, 13)]}
+
+        for row in self.reading_rows(profile_id):
+            if row["status"] != "finished":
+                continue
+            day = row["finished"] or ""
+            book_tags = index.get(row["book_key"], {})
+            names = [name.strip() for name in (row["author"] or "").split("&") if catalogues.author_known(name.strip())]
+            for group, found in book_tags.items():
+                for tag in found:
+                    all_tags[tag] += 1
+                    tag_sort.setdefault(tag, group)
+            all_authors.update(names)
+            if not self._matches(book_tags, row["author"], kind, value):
+                continue
+            if not day[:4].isdigit():
+                undated += 1
+                continue
+            entry = years.setdefault(int(day[:4]), blank(int(day[:4])))
+            graphic = kind_of.get(row["book_key"]) == kinds.GRAPHIC
+            where = "graphic" if graphic else "library" if row["book_key"] in keys else "outside"
+            entry[where] += 1
+            entry["pages"] += row["pages"] or 0
+            entry["pages_unknown"] += 0 if row["pages"] else 1
+            if row["book_key"] in ratings:
+                entry["rated"] += 1
+                entry["stars"] += ratings[row["book_key"]]
+            entry["authors"].update(names)
+            for found in book_tags.values():
+                entry["tags"].update(found)
+            month = _month_of(day)
+            if month:
+                entry["months"][month - 1][where] += 1
+                entry["months"][month - 1]["pages"] += row["pages"] or 0
+        listed = []
+        for year in sorted(years, reverse=True):
+            entry = years[year]
+            entry["books"] = entry["library"] + entry["outside"]
+            entry["authors"] = [list(pair) for pair in sorted(entry["authors"].items(), key=lambda pair: (-pair[1], pair[0]))]
+            entry["tags"] = [[tag, tag_sort.get(tag, "epub"), count] for tag, count in entry["tags"].most_common(40)]
+            listed.append(entry)
+        return {"years": listed, "undated": undated,
+                "filters": {"tags": [[tag, tag_sort[tag], count] for tag, count in all_tags.most_common(24)],
+                            "authors": [list(pair) for pair in all_authors.most_common(12)]}}
+
     def admin_stats(self):
         today = date.today()
         books = self.library.books()
