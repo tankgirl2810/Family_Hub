@@ -284,6 +284,29 @@ def test_suggestions_ask_hardcover_for_subjects_when_it_has_a_key(monkeypatch):
     assert all(source == "open library" for source, _ in asked)
 
 
+def test_hardcover_search_sends_what_hardcover_insists_on(monkeypatch):
+    """Naming fields to search needs a typo allowance for each one, or Hardcover answers with an error and no
+    books; and when it does answer with an error, that is raised, not read as "nothing found"."""
+    from types import SimpleNamespace
+    from bookhub import catalogues
+    sent, answer = [], {"data": {"search": {"results": {"hits": [{"document": {"title": "Piranesi"}}]}, "error": None}}}
+
+    def post(url, json=None, headers=None, timeout=None):
+        sent.append(json)
+        return SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: answer)
+
+    monkeypatch.setattr(catalogues.requests, "post", post)
+    monkeypatch.setattr(catalogues.time, "sleep", lambda seconds: None)
+    config = SimpleNamespace(hardcover_key="abc")
+    assert catalogues.hardcover_search(config, "Pining", fields="genres,moods,tags", weights="3,2,1") == [{"title": "Piranesi"}]
+    assert sent[-1]["variables"]["typos"] == "0,0,0" and "typos: $typos" in sent[-1]["query"]
+    catalogues.hardcover_search(config, "Piranesi")
+    assert "typos" not in sent[-1]["variables"] and "typos" not in sent[-1]["query"]
+    answer = {"data": {"search": {"results": None, "error": "Number of values in `num_typos` does not match"}}}
+    with pytest.raises(catalogues.LookupError_):
+        catalogues.hardcover_search(config, "Pining", fields="genres")
+
+
 def test_text_is_sent_squeezed(client):
     """Scripts, styles and JSON go out gzipped to browsers that ask; pictures and small replies go as they are."""
     import gzip
