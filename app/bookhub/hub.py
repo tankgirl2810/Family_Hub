@@ -1049,7 +1049,7 @@ def chores_due(hub, app, tick):
     """[(what failing would mean, job)] for this minute, in the order they run. tick counts minutes since start-up,
     so "tick % 10 == 5" means every ten minutes, five minutes in. the odd offsets are on purpose: they stop the
     slow jobs all piling onto the same minute."""
-    from . import bookswap, mediaswap, chapterfile, integrations, joined, kindle, komga, kosync, outsidecopy, recommend, visuals, watchlist
+    from . import bookrequests, bookswap, mediaswap, chapterfile, integrations, joined, kindle, komga, kosync, outsidecopy, recommend, visuals, watchlist
     chores = []
 
     def every(minutes, offset, what, job):
@@ -1155,6 +1155,8 @@ def chores_due(hub, app, tick):
     always("could not check the watchlists", lambda: watchlist.run(hub))
     # books read elsewhere: is anyone sharing a copy that could be saved to the server? one book a minute
     always("could not look for copies of books read elsewhere", lambda: outsidecopy.run(hub))
+    # books asked for by name on Discover that nobody was sharing: one look a minute, each once a day
+    always("could not look for books that were asked for", lambda: bookrequests.run(hub))
     # new visuals from the household's GitHub repository, checked hourly
     always("could not check for new visuals", lambda: visuals.sync(hub))
     # downloads nobody is sharing wait at the back of the line

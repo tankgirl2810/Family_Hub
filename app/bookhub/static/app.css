@@ -995,3 +995,10 @@ table.years th:first-child { padding-left: 10px; }
   table.years th, table.years td { padding-inline: 6px; }
   table.years .wide-col, table.years .wide-only { display: none; }
 }
+
+/* ---- Discover: a book as a catalogue has it, with a few lines about it and the Ask button. ---- */
+.book.found .card-about { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; line-height: 1.4; color: var(--dim); }
+.book.found .card-title { min-height: 0; }
+.book .ask { align-items: flex-start; }
+.book .ask .linkish { font-size: 13px; }
+#discover-releases:not(:empty) { border-top: 1px dashed var(--line); padding-top: 16px; }

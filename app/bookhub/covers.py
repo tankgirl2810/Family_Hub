@@ -60,16 +60,21 @@ def _jpeg(data):
     return jpeg.getvalue()
 
 
+HARDCOVER_PICTURES = "https://assets.hardcover.app/"  # the covers its book search answers with
+
+
 def _allowed(url):
     from . import anilist
-    # only ever two picture shops. the ".." check stops anyone sneaking off to another path on the same host
-    return (isinstance(url, str) and url.startswith("https://%s/b/" % COVER_HOST) and ".." not in url) or anilist.cover_allowed(url)
+    # only ever three picture shops. the ".." check stops anyone sneaking off to another path on the same host
+    if isinstance(url, str) and ".." not in url and url.startswith(("https://%s/b/" % COVER_HOST, HARDCOVER_PICTURES)):
+        return True
+    return anilist.cover_allowed(url)
 
 
 def fetch(url):
-    """Download one picture from Open Library's cover store, or AniList's. Nothing else is ever fetched."""
+    """Download one picture from Open Library's cover store, Hardcover's or AniList's. Nothing else is ever fetched."""
     if not _allowed(url):
-        raise CoverError("Covers can only be taken from Open Library or AniList.")
+        raise CoverError("Covers can only be taken from Open Library, Hardcover or AniList.")
     try:
         reply = requests.get(url, headers=AGENT, timeout=TIMEOUT, stream=True)
         if reply.status_code != 200:
@@ -80,6 +85,20 @@ def fetch(url):
     if len(data) > MAX_BYTES:
         raise CoverError("That picture is too large.")
     return data
+
+
+def small(data, size=(360, 540)):
+    """A catalogue's cover cut down to the size a card shows it at: Hardcover's are printed large."""
+    try:
+        picture = Image.open(io.BytesIO(data))
+        picture.load()
+        picture = picture.convert("RGB")
+        picture.thumbnail(size)
+        jpeg = io.BytesIO()
+        picture.save(jpeg, "JPEG", quality=82)
+        return jpeg.getvalue()
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+        raise CoverError("That picture could not be read.")
 
 
 def amazon(asin):

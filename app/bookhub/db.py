@@ -70,6 +70,12 @@ CREATE TABLE IF NOT EXISTS requests (
     profile_id INTEGER, title TEXT NOT NULL, indexer TEXT, guid TEXT,
     status TEXT NOT NULL DEFAULT 'sent', created TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS book_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    profile_id INTEGER, book_key TEXT NOT NULL, title TEXT NOT NULL, author TEXT NOT NULL DEFAULT '',
+    year INTEGER, cover TEXT, state TEXT NOT NULL DEFAULT 'looking', release TEXT,
+    looks INTEGER NOT NULL DEFAULT 0, checked TEXT, created TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS doc_hashes (
     hash TEXT PRIMARY KEY, book_key TEXT NOT NULL, fmt TEXT, path TEXT, mtime REAL
 );

@@ -30,6 +30,7 @@ from . import aihelper  # a model at home that reads first pages; its admin card
 from . import peek  # a look inside a book's first pages, next to its details
 from . import player  # watching inside the hub: Jellyfin's video passed through
 from . import outsidecopy  # books read elsewhere, looked for so a copy can be saved to the server
+from . import bookrequests  # Discover: a book asked for by name, and the copy the hub finds for it
 
 bp = Blueprint("api", __name__, url_prefix="/api")
 
@@ -1659,6 +1660,8 @@ def cover_preview(who):
     """Pass one Open Library picture through, so browsers at home never contact it themselves."""
     try:
         data = covers.fetch(request.args.get("url"))
+        if (request.args.get("url") or "").startswith(covers.HARDCOVER_PICTURES):
+            data = covers.small(data)  # printed large: a card needs a fraction of it
     except covers.CoverError as exc:
         return fail(str(exc), 404)
     return send_file(io.BytesIO(data), mimetype="image/jpeg", max_age=86400)
@@ -2274,6 +2277,70 @@ def discover_grab(who):
                  str(data["guid"])[:500], "sent", db.now()))
     con.commit()
     return jsonify({"ok": True})
+
+
+@bp.get("/discover/books")
+@profile_only
+def discover_books(who):
+    """Books a catalogue knows by these words, each marked with whether the library has it or somebody asked for it."""
+    query = (request.args.get("q") or "").strip()[:200]
+    if len(query) < 2:
+        return fail("Type a title or author.")
+    family_hub = hub()
+    try:
+        books, source = bookrequests.find(family_hub.config, query)
+    except bookrequests.Off as exc:
+        return fail(str(exc), 409)
+    except catalogues.LookupError_ as exc:
+        return fail("The book catalogue could not be asked: %s" % exc, 502)
+    return jsonify({"books": bookrequests.mark(family_hub, books), "source": source})
+
+
+@bp.get("/discover/popular")
+@profile_only
+def discover_popular(who):
+    """What readers at large are reading most, for the row under the search. Empty without a Hardcover key."""
+    family_hub = hub()
+    return jsonify({"books": bookrequests.mark(family_hub, [dict(book) for book in bookrequests.popular(family_hub)])})
+
+
+@bp.get("/discover/requests")
+@profile_only
+def discover_requests(who):
+    return jsonify({"requests": bookrequests.listing(hub(), who)})
+
+
+@bp.post("/discover/request")
+@profile_only
+def discover_request(who):
+    """Ask for a book by name: the hub looks for the best copy now, and keeps looking daily if there is none."""
+    if not can_request(who):
+        return fail("This profile cannot ask for new books.", 403)
+    family_hub = hub()
+    if not family_hub.config.discover_configured:
+        return fail("Book search is not set up yet.", 409)
+    data = request.get_json(silent=True) or {}
+    if not clean(data.get("title")):
+        return fail("Which book? It needs a title.")
+    return jsonify(bookrequests.ask(family_hub, who, data))
+
+
+@bp.post("/discover/requests/<int:request_id>/again")
+@profile_only
+def discover_request_again(who, request_id):
+    if not can_request(who):
+        return fail("This profile cannot ask for new books.", 403)
+    try:
+        said = bookrequests.again(hub(), who, request_id)
+    except integrations.IntegrationError as exc:
+        return fail(str(exc), 502)
+    return jsonify({"request": said}) if said else fail("That request is not yours to change.", 404)
+
+
+@bp.delete("/discover/requests/<int:request_id>")
+@profile_only
+def discover_request_cancel(who, request_id):
+    return jsonify({"ok": True}) if bookrequests.cancel(hub(), who, request_id) else fail("That request is not yours to take away.", 404)
 
 
 @bp.get("/discover/queue")

@@ -1,7 +1,43 @@
 # 5. Finding and downloading new books
 
-The Discover page searches for a book, sends your pick to your torrent
-client, and the finished file is added to the library automatically.
+On the Discover page you look a book up, press **Ask for it**, and Family
+Hub finds a copy, sends it to your torrent client and adds the finished file
+to the library. It works the way asking for a film does.
+
+## Asking for a book
+
+1. **Discover → Find a book.** Type a title or an author. The answers come
+   from a book catalogue (Hardcover when its key is saved, Open Library
+   otherwise) as covers, each with its author, year, readers' rating and a
+   few lines about it. A book the library already has says **In the
+   library**.
+2. Press **Ask for it.** Family Hub asks the download sites for that book
+   and sends the best copy being shared: an EPUB before other formats, the
+   name closest to the book, the most people sharing. The card then says
+   **A copy is downloading**.
+3. If nobody is sharing it, the request stays under **Requests** and Family
+   Hub looks again once a day for two weeks. **Look again** starts that
+   afresh, and **Cancel** takes the request away.
+4. **Requests** shows everything the family has asked for and where it
+   stands: being looked for, downloading, in the library, or not found.
+
+**Pick a copy yourself** under a book, or **Search the download sites**
+under the results, shows every copy being shared so you can choose one, as
+this page used to. Use it for a particular edition or format, or for a book
+the catalogue does not know.
+
+With a Hardcover key, **Popular with readers** shows what its readers are
+reading most that the library does not have.
+
+Only the words you type are sent to the catalogue. With **Look up tags for
+new books** switched off under Connections there is no catalogue to ask, and
+the search goes straight to the download sites.
+
+> The catalogue search was tried against Hardcover and Open Library, and
+> asking for a book against a stand-in for Prowlarr; asking has not yet been
+> tried against real download sites.
+
+## How it fits together
 
 ```
 Discover search ─▶ Prowlarr ─▶ your torrent client ─▶ finished-downloads folder

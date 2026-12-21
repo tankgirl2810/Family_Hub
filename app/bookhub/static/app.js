@@ -6390,6 +6390,53 @@ function keepDiscover(change) {
 }
 addEventListener('scroll', debounce(() => { if (discoverKept && location.hash.startsWith('#/discover')) keepDiscover({ scroll: scrollY }); }, 200), { passive: true });
 
+// Ask for it (Discover): asks the hub for a book by name. The hub looks for the best shared copy there and then; the
+// answer replaces the button, said in words. onDone runs after any answer, so the list of requests can be drawn again.
+function askFor(book, onDone, onPick) {
+  const box = el('div', { class: 'stack gap6 ask', role: 'status' });
+  const say = (cls, ...words) => fill(box, el('div', { class: 'small ' + cls }, words));
+  const pickLink = () => (onPick ? el('button', { class: 'linkish', type: 'button', text: 'Pick a copy yourself', 'aria-label': 'Pick a copy of ' + book.title + ' yourself', onclick: () => onPick(book) }) : null);
+  function settled(request, already) {
+    if (request.state === 'sent') say('ok', 'A copy is downloading. ', el('a', { href: '#/downloads', text: 'See it in Downloads' }));
+    else if (request.state === 'arrived') say('ok', 'It has arrived in the library.');
+    else fill(box, el('div', { class: 'small' }, already ? 'Asked for by ' + request.by + '. ' : '', 'Nobody is sharing it right now. The hub looks again every day' + (request.tries_left ? ' for ' + plural(request.tries_left, 'more day') : '') + '.'), pickLink());
+  }
+  if (book.library_id) say('ok', el('a', { href: '#/book/' + book.library_id, text: 'In the library' }));
+  else if (book.request) settled(Object.assign({ tries_left: 0 }, book.request), true);
+  else if (!canRequest()) say('dim', 'Not in the library');
+  else if (!appState.discover_configured) say('dim', 'Asking for books is not set up yet.');
+  else {
+    const button = el('button', { class: 'btn sm pri', type: 'button', text: 'Ask for it', 'aria-label': 'Ask for ' + book.title, onclick: async () => {
+      button.disabled = true; button.textContent = 'Looking for a copy…';
+      try {
+        const got = await api('POST', '/api/discover/request', { title: book.title, author: book.author, year: book.year, cover: book.cover });
+        if (got.library_id) say('ok', el('a', { href: '#/book/' + got.library_id, text: 'Already in the library' }));
+        else {
+          settled(got.request, got.already);
+          if (got.request.state === 'sent' && !got.already) { Tracker.follow('book', got.request.release); toast('Found a copy of ' + book.title + '. It is on its way.'); }
+          if (got.note) box.append(el('div', { class: 'small warn', text: got.note }));
+        }
+        if (onDone) onDone();
+      } catch (err) { button.disabled = false; button.textContent = 'Ask for it'; oops(err); }
+    } });
+    fill(box, button, pickLink());
+  }
+  return box;
+}
+// A book as a catalogue has it: its cover, who wrote it and when, what readers gave it, a few lines about it.
+function catalogueCard(book, onDone, onPick) {
+  const facts = [book.rating ? book.rating.toFixed(1) + ' stars' : '', book.pages ? book.pages + ' pages' : ''].filter(Boolean).join(' · ');
+  return el('div', { class: 'book found' },
+    el('div', { class: 'cover' + (book.cover ? ' has-img' : '') + titleSize(book.title), title: book.title,
+        style: '--cv:' + coverColor(book.title) + (book.cover ? ';background-image:url(/api/covers/preview?' + qs({ url: book.cover }) + ')' : '') },
+      el('span', { class: 't', text: book.cover ? '' : book.title })),
+    el('div', { class: 'card-title', title: book.title, text: book.title }),
+    el('div', { class: 'small dim card-line', title: book.author, text: [book.author, book.year].filter(Boolean).join(' · ') }),
+    el('div', { class: 'small dim card-line', text: facts }),
+    book.about ? el('div', { class: 'small card-about', title: book.about, text: book.about }) : null,
+    el('div', { class: 'card-foot' }, askFor(book, onDone, onPick)));
+}
+
 async function pageDiscover(prefill) {
   // Read before anything else: arriving here scrolls to the top, which would soon be noted as where it was.
   const backTo = discoverKept ? discoverKept.scroll || 0 : 0;
@@ -6423,7 +6470,7 @@ async function pageDiscover(prefill) {
     const query = searchBox.value.trim();
     if (!query) return;
     const mine = ++asked;
-    keepDiscover({ q: query, where: useSites ? 'sites' : 'torrents', data: null, sites: null, sent: [], scroll: 0, at: Date.now() });
+    keepDiscover({ q: query, where: useSites ? 'sites' : 'torrents', data: null, dataFor: '', books: null, sites: null, sent: [], scroll: 0, at: Date.now() });
     if (useSites) {
       fill(results);
       sites.hidden = false;
@@ -6439,17 +6486,48 @@ async function pageDiscover(prefill) {
     }
     sites.hidden = true;
     fill(sites);
-    const stop = searchProgress(results, query, { typical: 20, what: 'Asking the torrent sites' });
+    fill(releases);
+    fill(results, el('p', { class: 'dim', role: 'status', text: 'Looking the book up…' }));
     try {
-      const data = await api('GET', '/api/discover/search?' + qs({ q: searchBox.value })).finally(stop);
+      const data = await api('GET', '/api/discover/books?' + qs({ q: query }));
       if (mine !== asked) return;
-      keepDiscover({ data });
-      drawResults(data);
-    } catch (err) { if (mine === asked) fill(results, el('p', { class: 'bad', role: 'status', text: err.message })); }
+      keepDiscover({ books: data });
+      drawBooks(data, query);
+    } catch (err) {
+      if (mine !== asked || err instanceof Stale) return;
+      // no catalogue to ask (lookups are switched off, or it is away): the download sites are asked for the words instead
+      const canAsk = canRequest() && appState.discover_configured;
+      fill(results, el('p', { class: 'small dim', role: 'status', text: err.message + (canAsk ? ' Asking the download sites for these words instead.' : '') }));
+      if (canAsk) searchReleases(query);
+    }
   }
-  function drawResults(data) {
-    if (!data.results.length) { fill(results, el('p', { class: 'dim', role: 'status', text: 'No results. Try fewer words, or check your indexers in Prowlarr.' })); return; }
-    fill(results, el('p', { class: 'small dim', role: 'status', text: plural(data.results.length, 'result') }),
+  // The copies being shared for some words: the list a book used to be picked from, still there for when the hub's own
+  // pick is not the one wanted, or the catalogue does not know the book.
+  const releases = el('div', { class: 'stack', id: 'discover-releases' });
+  let askedSites = 0;
+  async function searchReleases(query) {
+    const mine = ++askedSites;
+    const stop = searchProgress(releases, query, { typical: 20, what: 'Asking the download sites' });
+    releases.scrollIntoView({ block: 'nearest' });
+    try {
+      const data = await api('GET', '/api/discover/search?' + qs({ q: query })).finally(stop);
+      if (mine !== askedSites) return;
+      keepDiscover({ data, dataFor: query });
+      drawResults(data, query);
+    } catch (err) { if (mine === askedSites && !(err instanceof Stale)) fill(releases, el('p', { class: 'bad', role: 'status', text: err.message })); }
+  }
+  const pickCopy = (book) => searchReleases(findQuery(book));
+  function drawBooks(data, query) {
+    const byHand = canRequest() && appState.discover_configured ? el('p', { class: 'small' }, data.books.length ? 'Not here, or after one particular copy? ' : '',
+      el('button', { class: 'linkish', type: 'button', text: 'Search the download sites for "' + query + '"', onclick: () => searchReleases(query) })) : null;
+    if (!data.books.length) { fill(results, el('p', { class: 'dim', role: 'status', text: data.source + ' knows no book by those words. Try the title alone, or the author.' }), byHand); return; }
+    fill(results, el('p', { class: 'small dim', role: 'status', text: plural(data.books.length, 'book') + ' from ' + data.source + '. Ask for one and the hub finds a copy.' }),
+      el('div', { class: 'shelf' }, data.books.map((book) => catalogueCard(book, () => loadQueue().catch(oops), canRequest() && appState.discover_configured ? pickCopy : null))), byHand);
+  }
+  function drawResults(data, query) {
+    const title = el('h3', { text: 'Copies being shared' + (query ? ' for "' + query + '"' : '') });
+    if (!data.results.length) { fill(releases, title, el('p', { class: 'dim', role: 'status', text: 'Nobody is sharing a copy under those words. Try fewer words' + (isAdmin() ? ', or check your indexers in Prowlarr.' : '.') })); return; }
+    fill(releases, title, el('p', { class: 'small dim', role: 'status', text: plural(data.results.length, 'copy', 'copies') }),
       el('div', { class: 'scroll' }, foldTable(el('table', { style: 'min-width:720px' },
         el('thead', {}, el('tr', {}, ['Title', 'Format', 'Size', 'Indexer', 'Seeders', 'Action'].map((heading, index) => el('th',
             { scope: 'col', class: index === 2 || index === 4 ? 'num' : '', text: heading })))),
@@ -6472,21 +6550,53 @@ async function pageDiscover(prefill) {
         }))))));
   }
 
-  const queue = el('section', { class: 'panel cut' });
+  // Requests: every book the family has asked for and where it stands, then what arrived lately.
+  const queue = el('section', { class: 'panel cut', 'aria-label': 'Requests' });
+  const STATE_SAID = { looking: 'Being looked for', sent: 'Downloading', arrived: 'In the library', gave_up: 'Not found' };
   async function loadQueue() {
-    const data = await api('GET', '/api/discover/queue');
-    fill(queue, head('Downloads', el('a', { class: 'btn sm', href: '#/downloads', text: 'See every download' })),
-      el('p', { class: 'small dim', text: 'Progress, pausing, the order things download in and deleting are all on the Downloads page.' }),
-      el('h3', { text: 'Recent requests' }),
-      data.requests.length ? el('div', { class: 'list' }, data.requests.slice(0, 6).map((request) => el('div', { class: 'row between' },
-          el('span', { text: request.title }), el('span', { class: 'small dim',
-          text: (request.swapped ? 'swapped in for a copy nobody was sharing · ' : '') + 'by ' + request.by + ' · ' + ago(request.created).toLowerCase() })))) : el('p',
-          { class: 'small dim', text: 'No requests yet. Anything the family asks for shows up here.' }),
-      el('h3', { text: 'Added to the library' }),
-      data.imported.length ? el('div', { class: 'list' }, data.imported.slice(0, 6).map((file) => el('div', { class: 'row between' },
-          el('span', { text: file.name }), el('span', { class: 'small ok', text: ago(file.at) })))) : el('p', { class: 'small dim',
-          text: 'Nothing imported yet.' }));
+    const [asks, data] = await Promise.all([api('GET', '/api/discover/requests'), api('GET', '/api/discover/queue')]);
+    const act = (request, method, path, done) => async (event) => {
+      event.target.disabled = true;
+      try { await api(method, '/api/discover/requests/' + request.id + path); if (done) toast(done); } catch (err) { oops(err); }
+      loadQueue().catch(oops);
+    };
+    const line = (request) => {
+      const detail = request.state === 'looking' ? (request.looks ? 'looked ' + plural(request.looks, 'time') + ', again within a day' : 'first look within the minute')
+        : request.state === 'gave_up' ? 'nobody shared it in two weeks' : '';
+      const mayChange = request.mine || isAdmin();
+      return el('div', { class: 'row between' },
+        el('div', { class: 'stack gap4 grow' },
+          request.library_id ? el('a', { class: 'ink', href: '#/book/' + request.library_id, text: request.title }) : el('strong', { class: 'wrap', text: request.title }),
+          el('span', { class: 'small dim', text: [request.author, 'asked for by ' + request.by, ago(request.created).toLowerCase()].filter(Boolean).join(' · ') })),
+        el('div', { class: 'row gap8' },
+          el('span', { class: 'small ' + (request.state === 'arrived' || request.state === 'sent' ? 'ok' : request.state === 'gave_up' ? 'warn' : '') },
+            STATE_SAID[request.state] || request.state, detail ? el('span', { class: 'dim', text: ' · ' + detail }) : null),
+          request.state === 'sent' ? el('a', { class: 'small', href: '#/downloads', text: 'See the download' }) : null,
+          mayChange && canRequest() && (request.state === 'gave_up' || request.state === 'sent') ? el('button', { class: 'btn sm', type: 'button', text: 'Look again',
+            'aria-label': 'Look again for ' + request.title, title: request.state === 'sent' ? 'For a download that never came' : '', onclick: act(request, 'POST', '/again') }) : null,
+          mayChange && request.state !== 'arrived' ? el('button', { class: 'linkish', type: 'button', text: 'Cancel', 'aria-label': 'Cancel the request for ' + request.title,
+            onclick: act(request, 'DELETE', '', 'Request taken away.') }) : null,
+          mayChange && request.state === 'arrived' ? el('button', { class: 'linkish', type: 'button', text: 'Clear', 'aria-label': 'Clear ' + request.title + ' from the list',
+            onclick: act(request, 'DELETE', '') }) : null));
+    };
+    const open = asks.requests.filter((request) => request.state !== 'arrived'), done = asks.requests.filter((request) => request.state === 'arrived');
+    fill(queue, head('Requests', el('a', { class: 'btn sm', href: '#/downloads', text: 'See every download' })),
+      open.length ? el('div', { class: 'list' }, open.map(line))
+        : el('p', { class: 'small dim', text: 'Nothing is being looked for. Search for a book above and press Ask for it; anything the family asks for shows here.' }),
+      done.length ? [el('h3', { text: 'Arrived' }), el('div', { class: 'list' }, done.slice(0, 6).map(line))] : null,
+      data.imported.length ? el('details', { class: 'lib-more' }, el('summary', { text: 'Files added to the library lately' }),
+        el('div', { class: 'list' }, data.imported.slice(0, 6).map((file) => el('div', { class: 'row between' },
+          el('span', { text: file.name }), el('span', { class: 'small ok', text: ago(file.at) }))))) : null);
   }
+
+  // Popular with readers at large (Hardcover's most active books, a series once): something to ask for with no search.
+  const popularBox = el('section', { class: 'panel cut', 'aria-label': 'Popular with readers', hidden: true });
+  api('GET', '/api/discover/popular').then((data) => {
+    const fresh = data.books.filter((book) => !book.library_id).slice(0, 8);
+    popularBox.hidden = !fresh.length;
+    fill(popularBox, head('Popular with readers'), el('p', { class: 'small dim', text: 'What Hardcover\'s readers are reading most that the library does not have.' }),
+      el('div', { class: 'shelf' }, fresh.map((book) => catalogueCard(book, () => loadQueue().catch(oops), null))));
+  }).catch(() => { /* a nicety */ });
 
   // Unread books already in the library, closest to what this person has enjoyed first.
   const likeBox = el('section', { class: 'panel cut' });
@@ -6589,8 +6699,8 @@ async function pageDiscover(prefill) {
         el('span', { class: 'fmt', text: 'Not in library' }), el('span', { class: 't', style: 'text-decoration:none', text: book.title })),
       el('div', { class: 'small dim', text: book.author + (book.year ? ' · ' + book.year : '') }),
       el('div', { class: 'small', text: book.reason }),
-      canRequest() ? el('button', { class: 'btn pri', type: 'button', 'aria-label': 'Find it: ' + book.title, text: 'Find it',
-          onclick: () => { searchBox.value = findQuery(book); setScope(false, false); search(); window.scrollTo(0, 0); } }) : null,
+      canRequest() ? askFor({ title: book.title, author: book.author, year: book.year, cover: book.cover_id ? 'https://covers.openlibrary.org/b/id/' + book.cover_id + '-M.jpg' : '' },
+        () => loadQueue().catch(oops), appState.discover_configured ? (picked) => { searchBox.value = findQuery(picked); setScope(false, false); window.scrollTo(0, 0); searchReleases(findQuery(picked)); } : null) : null,
       el('button', { class: 'btn', type: 'button', 'aria-label': 'Not for me: ' + book.title, text: 'Not for me', onclick: () => api('POST',
           '/api/recommendations/dismiss', { key: book.key }).then(() => api('GET', '/api/recommendations')).then(drawRecs).catch(oops) }),
       book.author ? el('button', { class: 'btn sm', type: 'button', 'aria-label': 'No more books by ' + book.author,
@@ -6632,27 +6742,26 @@ async function pageDiscover(prefill) {
   }
 
   if (!appState.discover_configured) {
-    searchBox.disabled = !withSites;
     searchBox.setAttribute('aria-describedby', 'discover-off');
   }
   setMain(
-    pageHead('Discover', canRequest() ? 'Find new books, ask for them to be downloaded, and follow authors and tags.'
+    pageHead('Discover', canRequest() ? 'Look a book up, ask for it, and the hub finds a copy. Follow authors and tags for more.'
       : 'What to read next: books like the ones you enjoyed, and the authors and tags you follow.'),
-    canRequest() ? el('section', { class: 'panel cut' }, head('Search for a book'),
-      appState.discover_configured ? null : el('p', { class: 'small dim', id: 'discover-off' }, 'Book search is not set up yet. ', isAdmin() ? el('a',
+    canRequest() ? el('section', { class: 'panel cut' }, head('Find a book'),
+      appState.discover_configured ? null : el('p', { class: 'small dim', id: 'discover-off' }, 'Books can be looked up, but not asked for: downloading is not set up yet. ', isAdmin() ? el('a',
           { href: '#/admin',
           text: 'Add the Prowlarr address and API key under Admin, Hub, Connections.' }) : 'An admin can switch it on.'),
       withSites && !onlySites ? scope : null,
       // With nothing to search, the box and button say so rather than failing when pressed (reading sites still work without it).
       el('form', { class: 'row end', onsubmit: (event) => { event.preventDefault(); search(); } }, field('Title or author', searchBox, 'wide'),
-        el('button', { class: 'btn pri', type: 'submit', text: 'Search', disabled: !appState.discover_configured && !withSites,
+        el('button', { class: 'btn pri', type: 'submit', text: 'Search',
           'aria-describedby': appState.discover_configured ? null : 'discover-off' })),
-      sites, results) : el('p', { class: 'dim', text: 'This profile can browse suggestions but cannot download new books. Ask an admin to find one for you.' }),
+      sites, results, releases) : el('p', { class: 'dim', text: 'This profile can browse suggestions but cannot download new books. Ask an admin to find one for you.' }),
+    canRequest() ? queue : null,
+    canRequest() ? popularBox : null,
     likeBox, authorBox, recBox, mangaBox,
     el('section', { class: 'panel cut' }, head("Similar to books you've read"), el('p', { class: 'small dim', text: 'Matches share tags or an author with the book you pick.' }), simBox),
-    el('div', { class: 'cols' },
-      canRequest() ? queue : null,
-      el('section', { class: 'panel cut' }, head('New for you', el('button', { class: 'btn', type: 'button', text: 'Check again', onclick: () => loadWatch(true).catch(oops) })), newBox)),
+    el('section', { class: 'panel cut' }, head('New for you', el('button', { class: 'btn', type: 'button', text: 'Check again', onclick: () => loadWatch(true).catch(oops) })), newBox),
     el('section', { class: 'panel cut' }, head('Your watchlist'), watchBox,
       el('form', { class: 'row end', onsubmit: async (event) => { event.preventDefault(); try { await api('POST', '/api/watch',
           { kind: wKind.value, value: wValue.value }); wValue.value = ''; loadWatch(true); } catch (err) { oops(err); } } },
@@ -6667,7 +6776,8 @@ async function pageDiscover(prefill) {
       // Back on Discover: the last search as it was, in the place it was made, without asking the sites again.
       searchBox.value = discoverKept.q;
       if (discoverKept.where) setScope(discoverKept.where === 'sites', false);
-      if (discoverKept.data && !useSites) drawResults(discoverKept.data);
+      if (discoverKept.books && !useSites) drawBooks(discoverKept.books, discoverKept.q);
+      if (discoverKept.data && !useSites) drawResults(discoverKept.data, discoverKept.dataFor);
       if (discoverKept.sites && useSites) { sites.hidden = false; drawSites(discoverKept.sites); }
       requestAnimationFrame(() => { scrollTo(0, backTo); keepDiscover({ scroll: backTo }); });
     }
