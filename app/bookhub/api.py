@@ -29,6 +29,7 @@ from . import librarymanager  # its refusals, for the duplicates queue
 from . import aihelper  # a model at home that reads first pages; its admin card
 from . import peek  # a look inside a book's first pages, next to its details
 from . import player  # watching inside the hub: Jellyfin's video passed through
+from . import printer  # the 3D printer: its camera and what it is printing
 from . import outsidecopy  # books read elsewhere, looked for so a copy can be saved to the server
 from . import bookrequests  # Discover: a book asked for by name, and the copy the hub finds for it
 
@@ -279,6 +280,11 @@ def _sees_vault(who):
     return bool(who) and who != "guest" and (who["role"] == "admin" or bool(who["can_request"]))
 
 
+def _sees_printer(who):
+    """The printer is the household's, like the vault: admins and full members, not guests or restricted profiles."""
+    return _sees_vault(who)
+
+
 # ----------------------------------------------------------------- state
 
 @bp.get("/state")
@@ -299,6 +305,8 @@ def state():
         "cwa_url": family_hub.config.cwa_url,
         # The password vault's address, for admins and full members (docs/22). Empty until it is set up.
         "vault": family_hub.config.vault_link if _sees_vault(who) else "",
+        # Whether the 3D printer is set up, for the same people (docs/23).
+        "printer": family_hub.printer.configured and _sees_printer(who),
         "can_convert": bool(shutil.which("ebook-convert")),
         "kinds": kinds.KINDS,
         "device_kinds": devices.KINDS,
@@ -2705,6 +2713,49 @@ def admin_connections(who):
 
 
 # The programs behind Family Hub, for the admin's links to their own pages: (id, name, what it does, address inside Docker).
+# ----------------------------------------------------------------- the 3D printer (printer.py, docs/23)
+
+def printer_call(view):
+    """For the household only, and a printer that is not answering is said plainly, not as a server error."""
+    @functools.wraps(view)
+    def wrapper(*args, **kwargs):
+        if not _sees_printer(me()):
+            return fail("The printer is for the household's own profiles.", 401 if me() is None else 403)
+        try:
+            return view(*args, **kwargs)
+        except printer.PrinterError as exc:
+            return fail(str(exc), 502)
+    return wrapper
+
+
+@bp.get("/printer")
+@printer_call
+def printer_status():
+    return jsonify(hub().printer.status())
+
+
+@bp.get("/printer/camera.mp4")
+@printer_call
+def printer_video():
+    reply = hub().printer.video()
+
+    def pieces():
+        try:
+            yield from reply.iter_content(32 * 1024)  # small pieces: it is live, so nothing waits to fill a big one
+        finally:
+            reply.close()  # the page was left: stop pulling video from the printer too
+    # Only ever sent as video, whatever the converter answers, and never kept: it is live.
+    return Response(pieces(), headers={"Content-Type": "video/mp4", "Cache-Control": "no-store",
+                                       "X-Content-Type-Options": "nosniff"}, direct_passthrough=True)
+
+
+@bp.get("/printer/snapshot.jpg")
+@printer_call
+def printer_snapshot():
+    return Response(hub().printer.snapshot(), headers={"Content-Type": "image/jpeg", "Cache-Control": "no-store",
+                                                       "X-Content-Type-Options": "nosniff"})
+
+
 SERVICES = [
     ("radarr", "Radarr", "Films: the list, picking versions, filing", "http://radarr:7878"),
     ("sonarr", "Sonarr", "TV: the list, picking versions, filing", "http://sonarr:8989"),

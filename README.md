@@ -93,6 +93,7 @@ both, and how two people can work on the code together.
 20. [Watch mode: films and TV on the big screen](docs/20-watch-mode.md)
 21. [The AI helper](docs/21-ai-helper.md)
 22. [Passwords: the household's vault](docs/22-passwords.md)
+23. [The 3D printer](docs/23-3d-printer.md)
 
 ## How the pieces fit
 

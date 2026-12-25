@@ -1002,3 +1002,107 @@ table.years th:first-child { padding-left: 10px; }
 .book .ask { align-items: flex-start; }
 .book .ask .linkish { font-size: 13px; }
 #discover-releases:not(:empty) { border-top: 1px dashed var(--line); padding-top: 16px; }
+
+/* ---- Printer (pagePrinter): the camera, a layer rule beside it, the print's facts, then three sections. ---- */
+.pr-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0; }
+.pr-line strong { font-weight: 600; color: var(--ink); }
+.pr-line .dot { --c: var(--ink); }
+[data-printer="paused"] .pr-line .dot { --c: var(--caution); }
+[data-printer="finished"] .pr-line .dot { --c: var(--success); }
+[data-printer="problem"] .pr-line .dot, [data-printer="off"] .pr-line .dot { --c: var(--danger); }
+[data-printer="idle"] .pr-line .dot { --c: transparent; outline: 1.5px solid var(--line2); outline-offset: -1.5px; }
+
+.pr-stage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 330px); gap: 22px; align-items: start; }
+.pr-view { display: grid; grid-template-columns: minmax(0, 1fr) 64px; gap: 22px; min-width: 0; }
+.pr-view:has(> .pr-rule[hidden]) { grid-template-columns: minmax(0, 1fr); }
+
+/* The camera is a picture, so it keeps its own colours in every look; its two labels sit on the picture, not the page. */
+.pr-cam { position: relative; margin: 0; width: 100%; min-width: 0; align-self: start; aspect-ratio: 16 / 9; border: 1px solid var(--line2); background: #0c0d0e; overflow: hidden; }
+.pr-cam video, .pr-cam img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.pr-cam .live { position: absolute; top: 10px; left: 10px; display: none; align-items: center; gap: 6px; padding: 2px 8px; background: #0a0a0a; color: #f2f1ec; border: 1px solid #f2f1ec;
+  font: 600 11px/1.6 var(--font-label); font-stretch: 75%; letter-spacing: .05em; text-transform: uppercase; }
+.pr-cam .live i { width: 7px; height: 7px; border-radius: 50%; background: #ff7a6b; }
+.pr-cam[data-mode="video"] .live { display: inline-flex; }
+.pr-cam .full { position: absolute; right: 10px; bottom: 10px; display: none; background: #0a0a0a; color: #f2f1ec; --bd: #f2f1ec; }
+.pr-cam .full:hover { --fill: #191919; }
+.pr-cam[data-mode="video"] .full, .pr-cam[data-mode="stills"] .full { display: inline-flex; }
+.pr-cam .gone { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 22px; text-align: center; background: var(--panel); color: var(--dim); }
+.pr-cam .gone p { margin: 0; max-width: 46ch; }
+.pr-cam .gone strong { color: var(--ink); }
+.pr-cam[data-mode="gone"] .gone { display: flex; }
+.pr-cam[data-mode="gone"] video, .pr-cam[data-mode="gone"] img { visibility: hidden; }
+.pr-cam[data-mode="wait"]::after { content: "Fetching the picture…"; position: absolute; inset: 0; display: grid; place-items: center; color: #a09f9a; font-size: var(--fs-sm); }
+.pr-cam:fullscreen { aspect-ratio: auto; border: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-printer="printing"] .pr-cam .live i { animation: pr-blink 2.4s steps(1) infinite; }
+}
+@keyframes pr-blink { 50% { opacity: .25; } }
+
+/* The layer rule. Layers rise from the bed, so it reads from the bottom up; on a phone it lies down under the picture. */
+.pr-rule { position: relative; --p: 0; }
+.pr-rule .stick { position: absolute; inset: 0 auto 0 0; width: 22px; border-left: 1.5px solid var(--ink);
+  background:
+    repeating-linear-gradient(to top, var(--ink) 0 1.5px, transparent 1.5px var(--major)) left bottom / 16px 100% no-repeat,
+    repeating-linear-gradient(to top, var(--line2) 0 1px, transparent 1px var(--minor)) left bottom / 8px 100% no-repeat; }
+.pr-rule .done { position: absolute; left: 0; bottom: 0; width: 5px; height: calc(var(--p) * 100%); background: var(--accent); }
+.pr-rule .tick { position: absolute; left: 22px; bottom: calc(var(--at) * 100%); transform: translateY(50%); font: 600 11px/1 var(--font-label); font-stretch: 75%; letter-spacing: .05em; color: var(--dim); font-variant-numeric: tabular-nums; }
+.pr-rule .mark { position: absolute; left: 0; right: 0; bottom: calc(var(--p) * 100%); transform: translateY(50%); display: flex; align-items: center; gap: 4px; }
+.pr-rule .mark::before { content: ""; width: 22px; height: 2px; background: var(--accent); flex: none; }
+.pr-rule .mark b { padding: 2px 5px; background: var(--accent); color: var(--accent-ink); font: 800 13px/1.2 var(--font-num); font-stretch: 110%; font-variant-numeric: tabular-nums; }
+.pr-rule .cap { position: absolute; left: 0; top: -20px; white-space: nowrap; font: 600 11px/1 var(--font-label); font-stretch: 75%; letter-spacing: .05em; text-transform: uppercase; color: var(--dim); }
+[data-printer="off"] .pr-rule { opacity: .4; }
+[data-printer="paused"] .pr-rule :is(.done, .mark::before, .mark b) { background: var(--caution); color: var(--bg); }
+[data-printer="problem"] .pr-rule :is(.done, .mark::before, .mark b) { background: var(--danger); color: var(--danger-ink); }
+[data-printer="paused"] .pr-rule .mark::before { background: var(--caution); }
+[data-printer="problem"] .pr-rule .mark::before { background: var(--danger); }
+
+.pr-tell { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.pr-tell .note { margin: 0; color: var(--dim); max-width: 40ch; }
+[data-printer="problem"] .pr-tell .note { color: var(--danger); }
+.pr-facts { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; font-size: var(--fs-sm); }
+.pr-facts dt { color: var(--dim); }
+.pr-facts dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.pr-tell .pr-facts { gap: 8px 14px; font-size: var(--fs-md); }
+[data-printer="off"] .pr-tell .pr-facts { opacity: .45; }
+.pr-prog { display: flex; align-items: center; gap: 10px; }
+.pr-prog b { font-weight: 800; font-stretch: 110%; min-width: 4ch; }
+.pr-prog .bar { flex: 1; min-width: 60px; }
+[data-printer="paused"] .pr-prog .bar > i { background: repeating-linear-gradient(90deg, var(--caution) 0 7px, transparent 7px 10px); }
+[data-printer="problem"] .pr-prog .bar > i { background: repeating-linear-gradient(90deg, var(--danger) 0 7px, transparent 7px 10px); }
+
+.pr-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; align-items: start; }
+.pr-cols table { min-width: 0; font-variant-numeric: tabular-nums; }
+.pr-cols td.num b { font-weight: 800; font-stretch: 110%; }
+.pr-cols .list > * { display: flex; align-items: center; gap: 12px; }
+.pr-cols .list > .empty { color: var(--dim); }
+.pr-spool { flex: none; width: 40px; height: 40px; }
+.pr-spool .rim { fill: none; stroke: var(--ink); stroke-width: 1.5; }
+.pr-spool .hub { fill: var(--panel); stroke: var(--ink); stroke-width: 1.5; }
+.pr-slot { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.pr-slot .small { color: var(--dim); }
+.pr-ok { display: flex; align-items: center; gap: 8px; margin: 0; font-size: var(--fs-sm); }
+.pr-ok .dot { --c: var(--success); }
+.pr-ok.bad .dot { --c: var(--danger); }
+[data-printer="off"] .pr-cols { opacity: .45; }
+
+@media (max-width: 1000px) {
+  .pr-stage { grid-template-columns: minmax(0, 1fr); }
+  .pr-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .pr-stage, .pr-view { gap: 16px; }
+  .pr-view { grid-template-columns: minmax(0, 1fr); }
+  .pr-rule { height: 44px; margin-top: 14px; }
+  .pr-rule .stick { inset: 0 0 auto 0; width: auto; height: 22px; border-left: 0; border-top: 1.5px solid var(--ink);
+    background:
+      repeating-linear-gradient(to right, var(--ink) 0 1.5px, transparent 1.5px var(--major)) left top / 100% 16px no-repeat,
+      repeating-linear-gradient(to right, var(--line2) 0 1px, transparent 1px var(--minor)) left top / 100% 8px no-repeat; }
+  .pr-rule .done { top: 0; bottom: auto; height: 5px; width: calc(var(--p) * 100%); }
+  .pr-rule .tick { left: calc(var(--at) * 100%); bottom: 0; transform: translateX(-50%); }
+  .pr-rule .tick:nth-of-type(odd) { display: none; }
+  .pr-rule .mark { left: calc(var(--p) * 100%); right: auto; top: 0; bottom: auto; transform: translateX(-50%); flex-direction: column; gap: 0; }
+  .pr-rule .mark::before { width: 2px; height: 22px; }
+  .pr-rule .cap { top: -16px; }
+  .pr-cols { grid-template-columns: minmax(0, 1fr); }
+  .pr-cam .full { min-height: 44px; }
+}

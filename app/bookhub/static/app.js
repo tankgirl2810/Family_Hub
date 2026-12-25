@@ -260,6 +260,8 @@ const seesDownloads = () => !!appState.me && !isGuest() && (isAdmin() || ((!!app
 // Passwords is the household's vault (guide 22). Admins always see it (that is where it gets set up); full members once
 // it has an address. The server leaves the address out for guests and restricted profiles.
 const seesVault = () => !!appState.me && !isGuest() && (isAdmin() || !!appState.vault);
+// The 3D printer's page: the household's own profiles once it is set up, and admins before that (to set it up).
+const seesPrinter = () => !!appState.me && !isGuest() && (isAdmin() || !!appState.printer);
 const canSort = () => appState.me && !appState.me.guest && (appState.me.role === 'admin' || appState.me.can_tag);
 // Add a book to someone's "My list" or take it off, then say what happened. profile is for admins acting for someone else.
 async function setShelf(bookId, on, profile) {
@@ -292,6 +294,7 @@ const SECTIONS = [
   ['passwords', 'Passwords', '#/passwords', 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3M12 14.5v2.5'],
   ['photos', 'Photos', '#/photos', 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M16 7.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 1 0 0-3'],
   ['files', 'Files', '#/files', 'M3 6h7l2 2h9v11H3z'],
+  ['printer', 'Printer', '#/printer', 'M4 4h16v16H4zM4 8h16M9.5 8v4h5V8M12 12v2M8 17h8'],
   ['admin', 'Admin', '#/admin', 'M4 7h10M18 7h2M4 12h3M11 12h9M4 17h12M14 5h4v4h-4zM7 10h4v4H7zM16 15h4v4h-4z'],
 ];
 function sectionIcon(pathData) {
@@ -304,7 +307,7 @@ function starMark() {
   return svg;
 }
 // Which section each page belongs to, and the tabs along the top of that section.
-const PAGE_SECTION = { home: 'home', movies: 'movies', watch: 'movies', downloads: 'downloads', passwords: 'passwords', photos: 'photos', files: 'files', admin: 'admin',
+const PAGE_SECTION = { home: 'home', movies: 'movies', watch: 'movies', downloads: 'downloads', passwords: 'passwords', photos: 'photos', files: 'files', printer: 'printer', admin: 'admin',
     sort: 'admin', tags: 'admin', copies: 'admin', details: 'admin', rules: 'admin', fix: 'admin', watchlist: 'watchlist' };
 function sectionTabs(section) {
   if (section === 'books') {
@@ -322,7 +325,7 @@ function sectionTabs(section) {
 const GUIDES = 'https://github.com/tankgirl2810/Family_Hub/blob/master/docs/';
 const guide = (file, words) => el('a', { href: GUIDES + file, target: '_blank', rel: 'noopener', text: words });
 const SECTION_LOGO = { home: 'Home', movies: 'Films and TV', downloads: 'Downloads', watchlist: 'Watchlist', books: 'Books',
-    passwords: 'Passwords', photos: 'Photos', files: 'Files', admin: 'Admin', profiles: 'Family Hub' };
+    passwords: 'Passwords', photos: 'Photos', files: 'Files', printer: 'Printer', admin: 'Admin', profiles: 'Family Hub' };
 
 // Put the household's chosen colour scheme and accent in place, if the page is not showing them already.
 function applyLook(look) {
@@ -413,7 +416,7 @@ function shell(section, tab) {
   const sectionLink = ([key, label, href, iconPath]) => el('a', { href, 'aria-current': section === key ? 'page' : null, onclick: closeMore },
     sectionIcon(iconPath), el('span', { class: 'long', text: label }), el('span', { class: 'short', text: SHORT[key] || label }));
   const sections = SECTIONS.filter(([key]) => (key !== 'admin' || isAdmin()) && (key !== 'movies' || seesFilms())
-    && (key !== 'downloads' || seesDownloads()) && (key !== 'watchlist' || !isGuest()) && (key !== 'passwords' || seesVault()));
+    && (key !== 'downloads' || seesDownloads()) && (key !== 'watchlist' || !isGuest()) && (key !== 'passwords' || seesVault()) && (key !== 'printer' || seesPrinter()));
   fill(document.getElementById('side'),
     el('div', { class: 'hub glow' }, starMark(), 'Family Hub'),
     el('nav', { 'aria-label': 'Family Hub sections' }, sections.filter(([key]) => PHONE_BAR.includes(key)).map(sectionLink),
@@ -477,7 +480,7 @@ async function route() {
   if (!appState.series && (page === 'series' || page === 'read')) page = 'library';
   if (['admin', 'sort', 'tags', 'copies', 'details', 'rules', 'fix'].includes(page) && !isAdmin()) page = 'home';
   // a link or bookmark to a section this person does not see goes home rather than to a page of set-up notes
-  if (((page === 'movies' || page === 'watch') && !seesFilms()) || (page === 'downloads' && !seesDownloads())) page = 'home';
+  if (((page === 'movies' || page === 'watch') && !seesFilms()) || (page === 'downloads' && !seesDownloads()) || (page === 'printer' && !seesPrinter())) page = 'home';
   if (page === 'movies' && parts[1] === 'search' && !isAdmin() && !canRequestMedia()) parts[1] = '';
   const section = page === 'profiles' ? 'profiles' : (PAGE_SECTION[page] || 'books');
   document.body.dataset.page = page;  // the stylesheet keeps some decoration for Home only
@@ -496,7 +499,7 @@ async function route() {
   if (moved) { window.scrollTo(0, 0); clearErrorToast(); flushRemoval(); }
   setMain(el('p', { class: 'small dim', role: 'status', text: 'Loading…' }));
   if (moved) focusWanted = null;  // a new screen: the link pressed on the last one is not looked for on this one
-  const pages = { home: pageHome, movies: pageMovies, watch: pageWatch, downloads: pageDownloads, shelf: pageShelf, passwords: pagePasswords, photos: pageSoon, files: pageSoon, profiles: pageProfiles, library: pageLibrary, book: pageBook,
+  const pages = { home: pageHome, movies: pageMovies, watch: pageWatch, downloads: pageDownloads, shelf: pageShelf, passwords: pagePasswords, printer: pagePrinter, photos: pageSoon, files: pageSoon, profiles: pageProfiles, library: pageLibrary, book: pageBook,
     dashboard: pageDashboard, admin: parts[1] === 'books' ? pageBooksAdmin : pageHubAdmin, sort: pageSort, tags: pageTags, copies: pageCopies, details: pageDetails, rules: pageRules, fix: pageFix, watchlist: pageWatchlist,
     discover: pageDiscover, devices: pageDevices, series: pageSeries, read: pageRead, mybooks: pageMyBooks, mylist: pageMyBooks, tabletop: pageTabletop, add: pageAddBook };
   const gen = routeGen;
@@ -2127,6 +2130,221 @@ function pagePasswords() {
         el('li', { text: 'Sign in with your vault email and master password.' })),
       el('p', { class: 'small dim' }, 'Passwords already on a device keep working with Tailscale off; it is only needed to fetch changes and save new ones. ',
         guide('22-passwords.md', 'Guide 22'), ' has every step, for each device.')));
+}
+
+// ----------------------------------------------------------------- printer
+// The household's 3D printer (printer.py, guide 23): its camera, and what it says about the print on its bed.
+// A page for looking: Family Hub cannot start, pause or stop a print, so there are no buttons that would.
+const PRINTER_WORDS = { printing: 'Printing', preparing: 'Getting ready', paused: 'Paused', problem: 'Stopped, needs a hand',
+    finished: 'Finished', idle: 'Idle', off: "Can't be reached" };
+const clockTime = (secs) => new Date(secs * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).toLowerCase();
+function dayAndTime(secs) {
+  const then = new Date(secs * 1000), start = new Date(); start.setHours(0, 0, 0, 0);
+  const days = Math.round((start - new Date(then).setHours(0, 0, 0, 0)) / 86400000);
+  const day = days === 0 ? 'today' : days === 1 ? 'yesterday' : then.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
+  return day + ' at ' + clockTime(secs);
+}
+const hoursAndMinutes = (minutes) => (minutes >= 60 ? Math.floor(minutes / 60) + ' hr ' : '') + (minutes % 60) + ' min';
+function svgNode(tag, attrs, ...kids) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  node.append(...kids);
+  return node;
+}
+// A spool seen from the side: the more filament is left, the fuller it is drawn. Its colour is the filament's own.
+function spoolPicture(colour, left) {
+  const wound = colour ? svgNode('circle', { cx: 20, cy: 20, r: 6 + 11 * (left === null ? 0.6 : left / 100), fill: colour }) : '';
+  return svgNode('svg', { class: 'pr-spool', viewBox: '0 0 40 40', 'aria-hidden': 'true' },
+    svgNode('circle', { class: 'rim', cx: 20, cy: 20, r: 18.5 }), wound, svgNode('circle', { class: 'hub', cx: 20, cy: 20, r: 5 }));
+}
+
+// The camera: live video where the browser plays it, a still picture every few seconds where it does not (an iPhone).
+// Video holds a line open to the server for as long as it shows, so it is let go when the page or the tab is left.
+function printerCamera(gen) {
+  const gone = el('div', { class: 'gone' });
+  const node = el('figure', { class: 'pr-cam', 'data-mode': 'wait' },
+    el('span', { class: 'live' }, el('i', { 'aria-hidden': 'true' }), 'Live'),
+    el('button', { class: 'btn sm full', type: 'button', text: 'Full screen', onclick: () => {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else if (node.requestFullscreen) node.requestFullscreen().catch(() => {});
+      else if (video && video.webkitEnterFullscreen) video.webkitEnterFullscreen();
+    } }), gone);
+  let mode = 'none', video = null, still = null, timer = null, wanted = false;
+  const clear = () => {
+    clearTimeout(timer);
+    if (video) { video.removeAttribute('src'); video.load(); video.remove(); video = null; }
+    if (still) { still.remove(); still = null; }
+    mode = 'none';
+  };
+  const say = (words, more) => { fill(gone, el('p', {}, el('strong', { text: words })), more ? el('p', { class: 'small', text: more }) : null); node.dataset.mode = 'gone'; };
+  const stills = () => {
+    clear(); mode = 'stills';
+    still = el('img', { alt: 'The print bed, a new picture every few seconds' }); node.prepend(still);
+    let failed = 0;
+    const next = () => {
+      if (gen !== routeGen || mode !== 'stills') return;
+      const shot = new Image();
+      shot.onload = () => { if (mode !== 'stills' || !still) return; failed = 0; still.src = shot.src; node.dataset.mode = 'stills'; timer = setTimeout(next, 3000); };
+      shot.onerror = () => {
+        if (mode !== 'stills') return;
+        if (++failed >= 2) say('The camera is not sending a picture.', isAdmin()
+          ? 'Check its converter is running on the server (docker compose --profile printer up -d) and that LAN Only Liveview is switched on at the printer. Guide 23 has the steps.'
+          : 'The rest of the page still works. An admin can check the camera.');
+        timer = setTimeout(next, failed >= 2 ? 15000 : 3000);
+      };
+      shot.src = '/api/printer/snapshot.jpg?t=' + Date.now();
+    };
+    next();
+  };
+  const start = () => {
+    clear(); mode = 'video'; node.dataset.mode = 'wait';
+    video = el('video', { autoplay: true, playsinline: true, 'aria-label': 'The print bed, live' });
+    video.muted = true;
+    video.addEventListener('playing', () => { clearTimeout(timer); node.dataset.mode = 'video'; });
+    // Live video never has "enough" loaded for the browser to start it by itself, so it is started as soon as it can play.
+    video.addEventListener('canplay', () => { if (video && video.paused) video.play().catch(() => {}); });
+    // ...and it is kept live: if the picture has fallen more than a few seconds behind what has arrived, skip ahead.
+    video.addEventListener('timeupdate', () => {
+      if (!video || !video.buffered.length) return;
+      const newest = video.buffered.end(video.buffered.length - 1);
+      if (newest - video.currentTime > 4) video.currentTime = newest - 0.5;
+    });
+    video.addEventListener('error', stills);
+    video.addEventListener('ended', stills);
+    timer = setTimeout(() => { if (mode === 'video' && node.dataset.mode !== 'video') stills(); }, 10000);
+    video.src = '/api/printer/camera.mp4?t=' + Date.now();
+    node.prepend(video);
+  };
+  const tabChanged = () => { if (document.hidden) clear(); else if (wanted && mode === 'none') start(); };
+  document.addEventListener('visibilitychange', tabChanged);
+  return {
+    node,
+    // on: the printer is in touch and has a camera. why: what to say when it is not.
+    show(on, why, more) {
+      wanted = on;
+      if (!on) { clear(); say(why, more); } else if (mode === 'none' && !document.hidden) start();
+    },
+    stop() { wanted = false; clear(); document.removeEventListener('visibilitychange', tabChanged); },
+  };
+}
+
+// The layer rule beside the picture: a ruler marked in layers, filled as far as the print has got.
+function drawLayerRule(rule, job, state) {
+  const total = job && job.layers ? job.layers : 0;
+  if (!total) { fill(rule); rule.removeAttribute('aria-label'); rule.hidden = true; return; }
+  rule.hidden = false;
+  const layer = Math.min(job.layer, total);
+  const minor = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000].find((step) => total / step <= 40) || 5000;
+  rule.style.setProperty('--minor', 'calc(100% * ' + minor + ' / ' + total + ')');
+  rule.style.setProperty('--major', 'calc(100% * ' + minor * 5 + ' / ' + total + ')');
+  rule.style.setProperty('--p', layer / total);
+  rule.setAttribute('aria-label', 'Layer ' + layer + ' of ' + total);
+  const ticks = [];
+  for (let at = minor * 5; at < total; at += minor * 5) {
+    if (Math.abs(at - layer) / total < 0.045) continue;  // the marker is sitting on this number
+    ticks.push(el('span', { class: 'tick', style: '--at:' + at / total, text: at }));
+  }
+  fill(rule, el('span', { class: 'cap', text: 'Layer' }), el('div', { class: 'stick' }), el('i', { class: 'done' }), ticks,
+    state === 'off' ? null : el('div', { class: 'mark' }, el('b', { text: layer })));
+}
+
+async function pagePrinter() {
+  if (!appState.printer) {
+    setMain(pageHead('Printer', "The household's 3D printer: its camera, and how the print on its bed is getting on."),
+      el('section', { class: 'panel cut soon' }, head('Not set up yet'),
+        el('p', {}, isAdmin() ? 'Family Hub has not been told where the printer is. ' : 'An admin has not set the printer up yet. ',
+          guide('23-3d-printer.md', 'Guide 23'), ' has the steps: read the access code off the printer\'s screen, save it under Admin, Hub, Connections, 3D printer, then start the camera on the server.'),
+        isAdmin() ? el('a', { class: 'btn pri', href: '#/admin', text: 'Open Admin' }) : null));
+    return;
+  }
+  const gen = routeGen;
+  const word = el('strong', { role: 'status' });
+  const heard = el('span');
+  const camera = printerCamera(gen);
+  const rule = el('div', { class: 'pr-rule', role: 'img', hidden: true });
+  const tell = el('div', { class: 'pr-tell' });
+  const heatBox = el('section', { class: 'panel cut' }), spoolBox = el('section', { class: 'panel cut' }), aboutBox = el('section', { class: 'panel cut' });
+  setMain(el('div', { class: 'col gap8' }, el('h1', { class: 'glow', text: 'Printer' }),
+      el('p', { class: 'pr-line dim' }, el('span', { class: 'dot', 'aria-hidden': 'true' }), word, heard)),
+    el('div', { class: 'pr-stage' }, el('div', { class: 'pr-view' }, camera.node, rule), tell),
+    el('div', { class: 'pr-cols' }, heatBox, spoolBox, aboutBox));
+
+  let drawn = '';
+  const draw = (s) => {
+    const state = s.state;
+    main().dataset.printer = state;
+    if (word.textContent !== PRINTER_WORDS[state]) word.textContent = PRINTER_WORDS[state];
+    heard.textContent = s.in_touch ? 'heard from ' + (s.heard < 2 ? 'just now' : s.heard + ' seconds ago')
+      : s.heard_at ? 'last heard from ' + dayAndTime(s.heard_at) : 'not heard from yet';
+    const lost = s.error || 'Family Hub has lost touch with the printer. It may be switched off, or its address on the home network has changed.';
+    if (!s.in_touch) camera.show(false, "The printer can't be reached.", lost);
+    else if (!s.camera) camera.show(false, 'The camera is not set up.', 'An admin can add it under Admin, Hub, Connections, 3D printer.');
+    else camera.show(true);
+    const same = JSON.stringify(Object.assign({}, s, { heard: 0 }));
+    if (same === drawn) return;
+    drawn = same;
+
+    const job = s.job;
+    drawLayerRule(rule, job, state);
+    const facts = [];
+    const fact = (name, ...value) => facts.push(el('dt', { text: name }), el('dd', {}, ...value));
+    if (job) {
+      fact('File', job.file);
+      if (job.started) fact('Started', dayAndTime(job.started));
+      fact('Progress', el('span', { class: 'pr-prog' }, el('b', { text: job.percent + '%' }), bar(job.percent, job.percent + '% printed')));
+      const left = job.minutes_left ? hoursAndMinutes(job.minutes_left) : '';
+      fact('Finish time', state === 'finished' ? (job.finished ? dayAndTime(job.finished) : 'done')
+        : state === 'paused' || state === 'problem' ? 'on hold' + (left ? ', ' + left + ' of printing left' : '')
+        : state === 'off' ? 'not known'
+        : job.finish ? 'around ' + clockTime(job.finish) + ', in ' + left : 'not known yet');
+      if (job.layers) fact('Layer', Math.min(job.layer, job.layers) + ' of ' + job.layers);
+      if (s.nozzle) fact('Nozzle', s.nozzle + ' mm');
+      if (s.speed) fact('Speed', s.speed);
+    }
+    const codes = (s.problems || []).join(', ');
+    const note = state === 'off' ? ''  // the picture's place already says so
+      : state === 'problem' ? (codes ? 'The printer reports a problem (' + codes + '). Its screen says what to do.' : "The print stopped before it finished. The printer's screen says why.")
+      : state === 'paused' ? "The print is paused. Press Resume on the printer's screen to carry on."
+      : !job ? 'Nothing is printing.' : '';
+    fill(tell, facts.length ? el('dl', { class: 'pr-facts' }, facts) : null, note ? el('p', { class: 'note', text: note }) : null);
+
+    const heatRows = (s.heat || []).map((row) => el('tr', {}, el('th', { scope: 'row', text: row.part }),
+      el('td', { class: 'num' }, el('b', { text: row.now + '°' })),
+      el('td', { class: 'num' }, row.target === null ? el('span', { class: 'dim', text: 'not heated' }) : row.target ? row.target + '°' : el('span', { class: 'dim', text: 'off' }))));
+    fill(heatBox, head('Heat'), heatRows.length
+      ? el('table', {}, el('thead', {}, el('tr', {}, el('th', { scope: 'col', text: 'Part' }), el('th', { scope: 'col', class: 'num', text: 'Now' }), el('th', { scope: 'col', class: 'num', text: 'Set to' }))),
+          el('tbody', {}, heatRows))
+      : el('p', { class: 'small dim', text: 'The printer has not said yet.' }));
+
+    const spoolRows = (s.spools || []).map((spool) => spool.empty
+      ? el('div', { class: 'empty' }, spoolPicture('', 0), el('span', { class: 'pr-slot' }, el('span', { text: 'Empty' }), el('span', { class: 'small', text: 'Slot ' + spool.slot })))
+      : el('div', {}, spoolPicture(spool.colour, spool.left), el('span', { class: 'pr-slot' }, el('span', { text: spool.kind }),
+          el('span', { class: 'small', text: (spool.slot === 'Outside' ? 'Outside spool' : 'Slot ' + spool.slot) + (spool.left === null ? '' : ' · about ' + spool.left + '% left') })),
+          spool.using ? el('span', { class: 'tag on', text: 'In use' }) : null));
+    fill(spoolBox, head('Filament'), spoolRows.length ? el('div', { class: 'list' }, spoolRows) : el('p', { class: 'small dim', text: 'The printer has not said what is loaded.' }));
+
+    const about = [];
+    const add = (name, value) => about.push(el('dt', { text: name }), el('dd', { text: value }));
+    if (s.fan !== null && s.fan !== undefined) add('Part fan', s.fan + '%');
+    if (s.light !== null && s.light !== undefined) add('Light', s.light ? 'On' : 'Off');
+    if (s.wifi) add('Wi-Fi', s.wifi);
+    if (s.address) add('Address', s.address);
+    fill(aboutBox, head('The printer'),
+      el('p', { class: 'pr-ok' + (codes || state === 'off' ? ' bad' : '') }, el('span', { class: 'dot', 'aria-hidden': 'true' }),
+        state === 'off' ? 'No word from the printer.' : codes ? 'Problem reported: ' + codes : 'No problems reported.'),
+      el('dl', { class: 'pr-facts' }, about));
+  };
+  const look = async () => {
+    try { draw(await api('GET', '/api/printer')); } catch (err) {
+      if (err instanceof Stale) return;
+      draw({ state: 'off', in_touch: false, error: err.message, heat: [], spools: [], problems: [] });
+    }
+  };
+  await look();
+  const timer = setInterval(() => {
+    if (gen !== routeGen) { clearInterval(timer); camera.stop(); return; }
+    if (!document.hidden) look();
+  }, 3000);
 }
 
 // ----------------------------------------------------------------- setup

@@ -102,6 +102,12 @@ class Config:
         self.jellyfin_link = (os.environ.get("JELLYFIN_LINK") or "").rstrip("/")
         # The password vault (Vaultwarden, docs/22): the https address people open it with. Family Hub only links to it.
         self.vault_link = (os.environ.get("VAULT_LINK") or "").rstrip("/")
+        # The 3D printer (printer.py, docs/23): its address on the home network, its serial number and the access
+        # code from its screen, and the converter that turns its camera into video a browser plays.
+        self.printer_host = os.environ.get("PRINTER_HOST") or ""
+        self.printer_serial = os.environ.get("PRINTER_SERIAL") or ""
+        self.printer_access_code = os.environ.get("PRINTER_ACCESS_CODE") or ""
+        self.printer_camera_url = (os.environ.get("PRINTER_CAMERA_URL") or "").rstrip("/")
         self.gluetun_url = (os.environ.get("GLUETUN_URL") or "").rstrip("/")
         self.gluetun_api_key = os.environ.get("GLUETUN_API_KEY") or ""
         self.vpn_provider = os.environ.get("VPN_PROVIDER") or ""

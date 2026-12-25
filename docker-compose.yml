@@ -9,6 +9,7 @@
 #   docker compose --profile watch up -d      ...plus Jellyfin, for trying things on a PC
 #   docker compose --profile series up -d     ...plus manga and manhwa by chapter (Suwayomi)
 #   docker compose --profile passwords up -d  ...plus the household's password vault (Vaultwarden)
+#   docker compose --profile printer up -d    ...plus the 3D printer's camera on the Printer page (go2rtc)
 #
 # Everything that matters is stored under STACK_DIR (default ./stack), so
 # moving to another machine means copying this folder. See docs/.
@@ -69,6 +70,11 @@ services:
       - JELLYFIN_LINK=${JELLYFIN_LINK:-}
       # The password vault's https address, for the Passwords page and its Open button (docs/22).
       - VAULT_LINK=${VAULT_LINK:-}
+      # The 3D printer, for the Printer page (docs/23).
+      - PRINTER_HOST=${PRINTER_HOST:-}
+      - PRINTER_SERIAL=${PRINTER_SERIAL:-}
+      - PRINTER_ACCESS_CODE=${PRINTER_ACCESS_CODE:-}
+      - PRINTER_CAMERA_URL=${PRINTER_CAMERA_URL:-}
       # The published ports below, so Admin can link to each program's own page.
       - CWA_PORT=${CWA_PORT:-8083}
       - PROWLARR_PORT=${PROWLARR_PORT:-9696}
@@ -421,4 +427,15 @@ services:
       - ${STACK_DIR:-./stack}/vaultwarden:/data
     ports:
       - "127.0.0.1:${VAULT_PORT:-8222}:8080"
+    restart: unless-stopped
+
+  # Turns the 3D printer's camera into video a browser can play, for the Printer page (docs/23). Family Hub tells
+  # it where the camera is and passes the video on behind its own sign-in. It has no sign-in of its own, so none
+  # of its ports are published: nothing outside Docker can reach it.
+  go2rtc:
+    image: alexxit/go2rtc:1.11.0
+    container_name: go2rtc
+    profiles: ["printer"]
+    environment:
+      - TZ=${TZ:-Etc/UTC}
     restart: unless-stopped

@@ -92,6 +92,14 @@ GROUPS = [
      "vault and never sees inside it. After changing it, also run the start command again on the server "
      "(docker compose --profile passwords up -d), because the vault itself reads the address when it starts.",
      [("vault_link", "Vault address (https)", "url")]),
+    ("printer", "3D printer (Bambu Lab)",
+     "Shows the printer's camera and what it is printing on the Printer page (guide 23). Family Hub only watches: it "
+     "cannot start, pause or stop a print. The address is the printer's on the home network (give it a fixed one in your "
+     "router). The serial number and access code are on the printer's screen, under Settings. The last box is the "
+     "camera's converter; leave it as it is when the converter runs from this project "
+     "(docker compose --profile printer up -d).",
+     [("printer_host", "Printer address (for example 192.168.0.58)", "text"), ("printer_serial", "Serial number", "text"),
+      ("printer_access_code", "Access code", "secret"), ("printer_camera_url", "Camera converter address", "url")]),
     ("visuals", "Visuals on Home",
      "The animated pictures at the top of Home. Family Hub ships with a set; to add your own, keep them in a public "
      "GitHub repository (the visuals README says how) and give its name here as your-name/repository-name. It is "
@@ -116,7 +124,8 @@ GROUPS = [
 ]
 # Used when neither the Admin page nor the environment gives a value.
 # Gmail takes messages up to 25 MB, and a book grows by a third when attached, hence 18.
-DEFAULTS = {"subtitle_langs": "en", "smtp_host": "smtp.gmail.com", "smtp_port": "587", "smtp_max_mb": "18", "tag_lookups": "on", "series_langs": "en", "second_copy": "on"}
+DEFAULTS = {"subtitle_langs": "en", "smtp_host": "smtp.gmail.com", "smtp_port": "587", "smtp_max_mb": "18", "tag_lookups": "on", "series_langs": "en", "second_copy": "on",
+            "printer_camera_url": "http://go2rtc:1984"}
 FIELDS = {name: kind for _, _, _, fields in GROUPS for name, _, kind in fields}
 # The name each setting has in the .env file (and so in the environment docker-compose.yml passes on).
 ENV_NAMES = {
@@ -132,6 +141,8 @@ ENV_NAMES = {
     "opensubtitles_user": "OPENSUBTITLES_USER", "opensubtitles_pass": "OPENSUBTITLES_PASS",
     "jellyfin_url": "JELLYFIN_URL", "jellyfin_link": "JELLYFIN_LINK", "jellyfin_api_key": "JELLYFIN_API_KEY",
     "tmdb_key": "TMDB_API_KEY", "vault_link": "VAULT_LINK",
+    "printer_host": "PRINTER_HOST", "printer_serial": "PRINTER_SERIAL", "printer_access_code": "PRINTER_ACCESS_CODE",
+    "printer_camera_url": "PRINTER_CAMERA_URL",
     "gluetun_url": "GLUETUN_URL", "gluetun_api_key": "GLUETUN_API_KEY", "second_copy": "SECOND_COPY",
     "services_user": "SERVICES_USER", "services_pass": "SERVICES_PASSWORD",
     "visuals_repo": "VISUALS_REPO", "visuals_branch": "VISUALS_BRANCH",
@@ -392,6 +403,8 @@ def test(hub, group, values):
         except requests.RequestException:
             return {"ok": False, "message": "The vault is not running. Start it with: docker compose --profile passwords up -d"}
         return {"ok": True, "message": "The vault is running. To check the address itself, open it on a device with Tailscale switched on."}
+    if group == "printer":
+        return hub.printer.check(trial)
     if group == "copy":
         from . import secondcopy
         return secondcopy.test(trial)
