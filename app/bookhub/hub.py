@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from datetime import date
 from pathlib import Path
 
+from . import printer
 from . import (aihelper, bookfix, calibre, catalogues, covers, db, devices, duplicates, goodreads, identify, intake, kinds, librarymanager, media, mediasort,
                peek, player, readers, review, secondcopy, series, settings, tabletop, tagmerge, tags, tagsync)
 
@@ -54,6 +55,7 @@ class Hub:
         self.series = series.Series(self)
         self.media = media.Media(self)
         self.player = player.Player(self)  # watching inside the hub; see player.py
+        self.printer = printer.Printer(self)  # the 3D printer's camera and what it is printing; see printer.py
         self.manager = librarymanager.LibraryManager(self)
         self.duplicates = duplicates.Duplicates(self)
         self.sorter = mediasort.Sorter(self)
